@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-07-15T10:08:40Z",
+  "repository": "Sakauma/onnx_translator",
+  "source": "GitHub Actions REST API",
+  "minimum_history_for_top_tier_release": 3,
+  "all_windows_top_tier_ready": false,
+  "windows": [
+    {
+      "id": "release_evidence",
+      "status": "satisfied",
+      "minimum_required": 3,
+      "successful_run_count": 3,
+      "top_tier_ready": true,
+      "successful_runs": [
+        {
+          "run_id": 28312181614,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28312181614",
+          "event": "push",
+          "branch": "main",
+          "head_sha": "ce6568b28f5bc5260ad1e8010441cb1d446534a9",
+          "created_at": "2026-06-28T05:10:13Z",
+          "conclusion": "success",
+          "artifacts": [
+            {
+              "artifact_id": 7931303978,
+              "name": "release-evidence-28312181614",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/7931303978",
+              "digest": "sha256:4a219aa6fcd729726fba83e12bf2b7bc6e936d3903708b0aeb78dbf28c66fbaf",
+              "expires_at": "2026-09-26T05:10:13Z",
+              "expired": false
+            }
+          ]
+        },
+        {
+          "run_id": 28312085860,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28312085860",
+          "event": "pull_request",
+          "branch": "codex/release-trend-history",
+          "head_sha": "7e837d9185dcb9c76ef33f3fd368cdd907939d83",
+          "created_at": "2026-06-28T05:05:31Z",
+          "conclusion": "success",
+          "artifacts": [
+            {
+              "artifact_id": 7931276580,
+              "name": "release-evidence-28312085860",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/7931276580",
+              "digest": "sha256:4423afde956e7c5e53081897aefb9cf4926409980b42cb91b0016ac6247cf57a",
+              "expires_at": "2026-09-26T05:05:31Z",
+              "expired": false
+            }
+          ]
+        },
+        {
+          "run_id": 28311668746,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28311668746",
+          "event": "push",
+          "branch": "main",
+          "head_sha": "33e522109947fd63170cd855267e399777a52687",
+          "created_at": "2026-06-28T04:45:17Z",
+          "conclusion": "success",
+          "artifacts": [
+            {
+              "artifact_id": 7931150113,
+              "name": "release-evidence-28311668746",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/7931150113",
+              "digest": "sha256:d1869f5f1630f7b6f180159f6f4813346c0428aa682fb26376828417d6e26121",
+              "expires_at": "2026-09-26T04:45:17Z",
+              "expired": false
+            }
+          ]
+        }
+      ],
+      "next_action": "Continue retaining release-evidence artifacts on every PR, main push, and release-candidate workflow dispatch."
+    },
+    {
+      "id": "cuda_full",
+      "pending_runs": [
+        {
+          "run_id": 28286314289,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28286314289",
+          "event": "pull_request",
+          "head_sha_prefix": "7d4fb0e",
+          "created_at": "2026-06-27T10:18:10Z",
+          "status": "queued",
+          "conclusion": null
+        },
+        {
+          "run_id": 28286145581,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28286145581",
+          "event": "pull_request",
+          "head_sha_prefix": "1e3e925",
+          "created_at": "2026-06-27T10:10:21Z",
+          "status": "queued",
+          "conclusion": null
+        }
+      ],
+      "status": "insufficient_history",
+      "minimum_required": 3,
+      "successful_run_count": 0,
+      "top_tier_ready": false,
+      "successful_runs": [],
+      "next_action": "Run the CUDA workflow by weekly schedule or workflow_dispatch on the self-hosted CUDA runner until three successful cuda-full artifacts are retained."
+    },
+    {
+      "id": "fixed_runner_performance",
+      "observed_state": "No Performance workflow runs were returned by the GitHub Actions API at capture time.",
+      "status": "insufficient_history",
+      "minimum_required": 3,
+      "successful_run_count": 0,
+      "top_tier_ready": false,
+      "successful_runs": [],
+      "next_action": "Run the Performance workflow by weekly schedule or workflow_dispatch on the fixed performance runner until three benchmark-fixed-runner artifacts are retained."
+    },
+    {
+      "id": "manylinux_full",
+      "status": "satisfied",
+      "minimum_required": 3,
+      "successful_run_count": 3,
+      "top_tier_ready": true,
+      "successful_runs": [
+        {
+          "run_id": 29287935895,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/29287935895",
+          "event": "schedule",
+          "branch": "main",
+          "head_sha": "5333f036b4df147bda927992864c998533275b88",
+          "created_at": "2026-07-13T21:52:29Z",
+          "conclusion": "success",
+          "artifacts": [
+            {
+              "artifact_id": 8293937995,
+              "name": "manylinux-cp310-manylinux_x86_64-29287935895",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/8293937995",
+              "digest": "sha256:00042c3ecbd92d24567f9075ba58ad6312ecce2d85b7e4a6b92bc0cd3b7b28e0",
+              "expires_at": "2026-10-11T21:52:30Z",
+              "expired": false
+            },
+            {
+              "artifact_id": 8293949104,
+              "name": "manylinux-cp311-manylinux_x86_64-29287935895",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/8293949104",
+              "digest": "sha256:28f6da8775f647da3f3bdc589f5f58ce824344ed40b12e9ed28db5c01538d670",
+              "expires_at": "2026-10-11T21:52:30Z",
+              "expired": false
+            },
+            {
+              "artifact_id": 8293943416,
+              "name": "manylinux-cp312-manylinux_x86_64-29287935895",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/8293943416",
+              "digest": "sha256:176474144b1a70386567f57e899000f3afa759e377ec1604a504afac032399bd",
+              "expires_at": "2026-10-11T21:52:30Z",
+              "expired": false
+            }
+          ]
+        },
+        {
+          "run_id": 28826724422,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28826724422",
+          "event": "schedule",
+          "branch": "main",
+          "head_sha": "5333f036b4df147bda927992864c998533275b88",
+          "created_at": "2026-07-06T22:10:33Z",
+          "conclusion": "success",
+          "artifacts": [
+            {
+              "artifact_id": 8122910679,
+              "name": "manylinux-cp310-manylinux_x86_64-28826724422",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/8122910679",
+              "digest": "sha256:7e505905544144f261173b8fb7457c6b68c40aebaf4e1e795b67ffc589df53c0",
+              "expires_at": "2026-10-04T22:10:33Z",
+              "expired": false
+            },
+            {
+              "artifact_id": 8122906683,
+              "name": "manylinux-cp311-manylinux_x86_64-28826724422",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/8122906683",
+              "digest": "sha256:b721c4622cff419525d93a9f732e8f68e294831c66eecc2f8f017c9408fe3dbb",
+              "expires_at": "2026-10-04T22:10:33Z",
+              "expired": false
+            },
+            {
+              "artifact_id": 8122906002,
+              "name": "manylinux-cp312-manylinux_x86_64-28826724422",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/8122906002",
+              "digest": "sha256:9775395d059503393d13b910cf5841411a43c348bb1c8320ad97bbf3562a164d",
+              "expires_at": "2026-10-04T22:10:33Z",
+              "expired": false
+            }
+          ]
+        },
+        {
+          "run_id": 28405830824,
+          "run_url": "https://github.com/Sakauma/onnx_translator/actions/runs/28405830824",
+          "event": "schedule",
+          "branch": "main",
+          "head_sha": "5333f036b4df147bda927992864c998533275b88",
+          "created_at": "2026-06-29T22:06:47Z",
+          "conclusion": "success",
+          "artifacts": [
+            {
+              "artifact_id": 7965801825,
+              "name": "manylinux-cp310-manylinux_x86_64-28405830824",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/7965801825",
+              "digest": "sha256:d03c016ed5f15249716b9aa0329df01fad52ac65089cdf0d16efcbe2beff7bf3",
+              "expires_at": "2026-09-27T22:06:47Z",
+              "expired": false
+            },
+            {
+              "artifact_id": 7965798856,
+              "name": "manylinux-cp311-manylinux_x86_64-28405830824",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/7965798856",
+              "digest": "sha256:b207e8a6644dd5dca8e9d2e98ad1c227295c1d6afc2757f1ab1ead3cca90ee60",
+              "expires_at": "2026-09-27T22:06:47Z",
+              "expired": false
+            },
+            {
+              "artifact_id": 7965797341,
+              "name": "manylinux-cp312-manylinux_x86_64-28405830824",
+              "url": "https://api.github.com/repos/Sakauma/onnx_translator/actions/artifacts/7965797341",
+              "digest": "sha256:1eab2433284e36e5ea9a9ebc6751c339e361d3de63ec4a25df925d77cfb46a36",
+              "expires_at": "2026-09-27T22:06:47Z",
+              "expired": false
+            }
+          ]
+        }
+      ],
+      "next_action": "Continue retaining one complete cp310/cp311/cp312 manylinux artifact matrix per weekly cycle."
+    }
+  ]
+}

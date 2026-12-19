@@ -1,0 +1,3097 @@
+{
+  "counts": {
+    "data_type": 25,
+    "functions": 307,
+    "structs": 5
+  },
+  "data_type": [
+    "DTYPE_FLOAT8_E4M3",
+    "DTYPE_FLOAT8_E5M2",
+    "DTYPE_FLOAT16",
+    "DTYPE_BFLOAT16",
+    "DTYPE_FLOAT32",
+    "DTYPE_FLOAT64",
+    "DTYPE_INT4",
+    "DTYPE_INT8",
+    "DTYPE_UINT8",
+    "DTYPE_INT16",
+    "DTYPE_INT32",
+    "DTYPE_INT64",
+    "DTYPE_UINT16",
+    "DTYPE_UINT32",
+    "DTYPE_UINT64",
+    "DTYPE_BOOL",
+    "DTYPE_COMPLEX64",
+    "DTYPE_COMPLEX128",
+    "DTYPE_FLOAT8_E4M3FNUZ",
+    "DTYPE_FLOAT8_E5M2FNUZ",
+    "DTYPE_UINT4",
+    "DTYPE_INT2",
+    "DTYPE_UINT2",
+    "DTYPE_FLOAT4_E2M1",
+    "DTYPE_FLOAT8_E8M0"
+  ],
+  "functions": {
+    "abs_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "acos_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "acosh_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "add_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "add_layer_norm_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "const Tensor* scale",
+        "const Tensor* bias",
+        "Tensor* sum_out",
+        "Tensor* norm_out",
+        "int axis",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "add_rms_norm_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "const Tensor* scale",
+        "Tensor* sum_out",
+        "Tensor* norm_out",
+        "int axis",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "affine_grid_forward": {
+      "args": [
+        "const Tensor* theta",
+        "const Tensor* size",
+        "Tensor* output",
+        "int align_corners"
+      ],
+      "return": "void"
+    },
+    "and_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "argmax_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis",
+        "int select_last_index"
+      ],
+      "return": "void"
+    },
+    "argmin_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis",
+        "int select_last_index"
+      ],
+      "return": "void"
+    },
+    "asin_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "asinh_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "atan_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "atanh_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "attention_ext_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_mask",
+        "const Tensor* past_key",
+        "const Tensor* past_value",
+        "const Tensor* nonpad_kv_seqlen",
+        "Tensor* Y",
+        "Tensor* present_key",
+        "Tensor* present_value",
+        "Tensor* qk_output",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "float softcap",
+        "int softmax_precision",
+        "int qk_matmul_output_mode",
+        "int left_window_size",
+        "int right_window_size"
+      ],
+      "return": "void"
+    },
+    "attention_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_mask",
+        "Tensor* Y",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "average_pool_forward": {
+      "args": [
+        "const Tensor* X",
+        "Tensor* Y",
+        "PoolParams* params",
+        "int count_include_pad"
+      ],
+      "return": "void"
+    },
+    "batch_norm_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "const Tensor* mean",
+        "const Tensor* var",
+        "Tensor* output",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "batch_norm_training_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "const Tensor* mean",
+        "const Tensor* var",
+        "Tensor* output",
+        "Tensor* running_mean",
+        "Tensor* running_var",
+        "float epsilon",
+        "float momentum"
+      ],
+      "return": "void"
+    },
+    "bernoulli_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float seed"
+      ],
+      "return": "void"
+    },
+    "binarizer_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float threshold"
+      ],
+      "return": "void"
+    },
+    "bit_shift_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O",
+        "int direction"
+      ],
+      "return": "void"
+    },
+    "bitcast_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "bitwise_and_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "bitwise_not_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "bitwise_or_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "bitwise_xor_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "blackman_window_forward": {
+      "args": [
+        "const Tensor* size_tensor",
+        "Tensor* output",
+        "int periodic"
+      ],
+      "return": "void"
+    },
+    "cast_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "cast_with_options_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int saturate",
+        "int round_mode"
+      ],
+      "return": "void"
+    },
+    "causal_conv_with_state_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* weight",
+        "const Tensor* bias",
+        "const Tensor* past_state",
+        "Tensor* output",
+        "Tensor* present_state",
+        "int activation_mode"
+      ],
+      "return": "void"
+    },
+    "ceil_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "celu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "center_crop_pad_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "clip_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "const Tensor* min",
+        "const Tensor* max"
+      ],
+      "return": "void"
+    },
+    "col2im_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* image_shape",
+        "const Tensor* block_shape",
+        "Tensor* output",
+        "ConvParams* params"
+      ],
+      "return": "void"
+    },
+    "compress_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* condition",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "concat_forward": {
+      "args": [
+        "const Tensor** inputs",
+        "int num_inputs",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "constant_of_shape_forward": {
+      "args": [
+        "Tensor* output",
+        "const Tensor* value"
+      ],
+      "return": "void"
+    },
+    "conv2d_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* B",
+        "Tensor* Y",
+        "ConvParams* params"
+      ],
+      "return": "void"
+    },
+    "conv2d_relu_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* B",
+        "Tensor* Y",
+        "ConvParams* params"
+      ],
+      "return": "void"
+    },
+    "conv_integer_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* XZeroPoint",
+        "const Tensor* WZeroPoint",
+        "Tensor* Y",
+        "ConvParams* params"
+      ],
+      "return": "void"
+    },
+    "conv_transpose2d_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* B",
+        "Tensor* Y",
+        "ConvParams* params"
+      ],
+      "return": "void"
+    },
+    "cos_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "cosh_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "create_tensor": {
+      "args": [
+        "int* shape",
+        "int ndim",
+        "DataType dtype"
+      ],
+      "return": "Tensor*"
+    },
+    "cumprod_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis",
+        "int exclusive",
+        "int reverse"
+      ],
+      "return": "void"
+    },
+    "cumsum_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis",
+        "int exclusive",
+        "int reverse"
+      ],
+      "return": "void"
+    },
+    "dart_visual_prune_forward": {
+      "args": [
+        "const Tensor* vis_tokens",
+        "Tensor* pruned_tokens",
+        "Tensor* kept_indices",
+        "int keep_tokens",
+        "int num_pivots"
+      ],
+      "return": "void"
+    },
+    "deform_conv2d_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* offset",
+        "const Tensor* B",
+        "const Tensor* mask",
+        "Tensor* Y",
+        "ConvParams* params",
+        "int offset_group"
+      ],
+      "return": "void"
+    },
+    "depth_to_space_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int blocksize",
+        "int mode"
+      ],
+      "return": "void"
+    },
+    "dequantize_linear_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* Scale",
+        "const Tensor* ZeroPoint",
+        "Tensor* Y"
+      ],
+      "return": "void"
+    },
+    "det_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "dft_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis",
+        "int inverse",
+        "int onesided",
+        "int dft_length"
+      ],
+      "return": "void"
+    },
+    "dinov3_axial_rope_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* inv_freq",
+        "const Tensor* ref_image",
+        "Tensor* output",
+        "int num_heads",
+        "int prefix_len",
+        "int patch_h",
+        "int patch_w",
+        "int coord_mode",
+        "int interleaved"
+      ],
+      "return": "void"
+    },
+    "dinov3_patch_embed_forward": {
+      "args": [
+        "const Tensor* image",
+        "const Tensor* patch_weight",
+        "const Tensor* patch_bias",
+        "const Tensor* cls_token",
+        "const Tensor* register_tokens",
+        "const Tensor* base_pos_embed",
+        "Tensor* output",
+        "int patch_h",
+        "int patch_w",
+        "int num_registers",
+        "int base_grid_h"
+      ],
+      "return": "void"
+    },
+    "div_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "dropout_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float ratio",
+        "int training_mode"
+      ],
+      "return": "void"
+    },
+    "dynamic_quantize_linear_forward": {
+      "args": [
+        "const Tensor* x",
+        "Tensor* y",
+        "Tensor* y_scale",
+        "Tensor* y_zp"
+      ],
+      "return": "void"
+    },
+    "einsum_forward": {
+      "args": [
+        "const Tensor** inputs",
+        "int num_inputs",
+        "Tensor* output",
+        "int iter_dims",
+        "int* loop_limits",
+        "int* input_strides",
+        "int* output_strides"
+      ],
+      "return": "void"
+    },
+    "elu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "equal_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "erf_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "exp_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "expand_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "eye_like_forward": {
+      "args": [
+        "Tensor* output",
+        "int k"
+      ],
+      "return": "void"
+    },
+    "flash_attention_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_bias",
+        "const Tensor* past_key",
+        "const Tensor* past_value",
+        "Tensor* Y",
+        "Tensor* present_key",
+        "Tensor* present_value",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "flash_attention_kv_int4_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_bias",
+        "const Tensor* past_k_i4",
+        "const Tensor* past_v_i4",
+        "const Tensor* past_ks",
+        "const Tensor* past_vs",
+        "Tensor* Y",
+        "Tensor* pres_k_i4",
+        "Tensor* pres_v_i4",
+        "Tensor* pres_ks",
+        "Tensor* pres_vs",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap",
+        "int use_hadamard"
+      ],
+      "return": "void"
+    },
+    "flash_attention_kv_int4_strided_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_bias",
+        "const Tensor* past_k_i4",
+        "const Tensor* past_v_i4",
+        "const Tensor* past_ks",
+        "const Tensor* past_vs",
+        "Tensor* Y",
+        "Tensor* pres_k_i4",
+        "Tensor* pres_v_i4",
+        "Tensor* pres_ks",
+        "Tensor* pres_vs",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap",
+        "int kv_seq_stride",
+        "int use_hadamard"
+      ],
+      "return": "void"
+    },
+    "flash_attention_kv_quant_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_bias",
+        "const Tensor* past_k_i8",
+        "const Tensor* past_v_i8",
+        "const Tensor* past_ks",
+        "const Tensor* past_vs",
+        "Tensor* Y",
+        "Tensor* pres_k_i8",
+        "Tensor* pres_v_i8",
+        "Tensor* pres_ks",
+        "Tensor* pres_vs",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "flash_attention_kv_quant_strided_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_bias",
+        "const Tensor* past_k_i8",
+        "const Tensor* past_v_i8",
+        "const Tensor* past_ks",
+        "const Tensor* past_vs",
+        "Tensor* Y",
+        "Tensor* pres_k_i8",
+        "Tensor* pres_v_i8",
+        "Tensor* pres_ks",
+        "Tensor* pres_vs",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap",
+        "int kv_seq_stride"
+      ],
+      "return": "void"
+    },
+    "flash_attention_strided_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* attn_bias",
+        "const Tensor* past_key",
+        "const Tensor* past_value",
+        "Tensor* Y",
+        "Tensor* present_key",
+        "Tensor* present_value",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap",
+        "int kv_seq_stride"
+      ],
+      "return": "void"
+    },
+    "flatten_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "floor_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "free_tensor": {
+      "args": [
+        "Tensor* tensor"
+      ],
+      "return": "void"
+    },
+    "fwht_last_dim_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int block_size"
+      ],
+      "return": "void"
+    },
+    "gated_act_split_forward": {
+      "args": [
+        "const Tensor* gate_up",
+        "Tensor* out",
+        "int is_geglu",
+        "int approx",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "gated_deltanet_forward": {
+      "args": [
+        "const Tensor* qkv",
+        "const Tensor* z",
+        "const Tensor* b_gate",
+        "const Tensor* a_gate",
+        "const Tensor* conv_weight",
+        "const Tensor* conv_bias",
+        "const Tensor* A_log",
+        "const Tensor* dt_bias",
+        "const Tensor* norm_weight",
+        "const Tensor* past_conv_state",
+        "const Tensor* past_ssm_state",
+        "Tensor* output",
+        "Tensor* present_conv_state",
+        "Tensor* present_ssm_state",
+        "int num_k_heads",
+        "int num_v_heads",
+        "int head_k_dim",
+        "int head_v_dim",
+        "int conv_kernel",
+        "float rms_eps"
+      ],
+      "return": "void"
+    },
+    "gather_block_quant_forward": {
+      "args": [
+        "const Tensor* weight_or_bquant",
+        "const Tensor* scales",
+        "const Tensor* zero_points",
+        "const Tensor* indices",
+        "Tensor* output",
+        "int K",
+        "int block_size",
+        "int bits"
+      ],
+      "return": "void"
+    },
+    "gather_elements_forward": {
+      "args": [
+        "const Tensor* data",
+        "const Tensor* indices",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "gather_forward": {
+      "args": [
+        "const Tensor* data",
+        "const Tensor* indices",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "gather_nd_forward": {
+      "args": [
+        "const Tensor* data",
+        "const Tensor* indices",
+        "Tensor* output",
+        "int batch_dims"
+      ],
+      "return": "void"
+    },
+    "geglu_forward": {
+      "args": [
+        "const Tensor* gate",
+        "const Tensor* up",
+        "Tensor* Y",
+        "int approximate"
+      ],
+      "return": "void"
+    },
+    "gelu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "gelu_forward_mode": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int approximate_mode"
+      ],
+      "return": "void"
+    },
+    "gemm_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "const Tensor* C",
+        "Tensor* Y",
+        "float alpha",
+        "float beta",
+        "int transA",
+        "int transB"
+      ],
+      "return": "void"
+    },
+    "gemm_relu_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "const Tensor* C",
+        "Tensor* Y",
+        "float alpha",
+        "float beta",
+        "int transA",
+        "int transB"
+      ],
+      "return": "void"
+    },
+    "global_average_pool_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "global_lp_pool_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int p"
+      ],
+      "return": "void"
+    },
+    "global_max_pool_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "graph_plan_execute": {
+      "args": [
+        "Tensor* slots",
+        "int num_slots",
+        "const GraphExecStep* steps",
+        "int num_steps",
+        "const int* input_slots",
+        "int num_inputs",
+        "const int* output_slots",
+        "int num_outputs"
+      ],
+      "return": "int"
+    },
+    "graph_plan_execute_phase8_ext": {
+      "args": [
+        "const GraphExecStep* st",
+        "Tensor* slots",
+        "int num_slots"
+      ],
+      "return": "int"
+    },
+    "greater_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "greater_or_equal_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "grid_sample_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* grid",
+        "Tensor* output",
+        "int mode",
+        "int padding_mode",
+        "int align_corners"
+      ],
+      "return": "void"
+    },
+    "group_norm_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "Tensor* output",
+        "int num_groups",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "gru_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* R",
+        "const Tensor* B",
+        "const Tensor* sequence_lens",
+        "const Tensor* initial_h",
+        "Tensor* Y",
+        "Tensor* Y_h",
+        "int hidden_size",
+        "int direction",
+        "int layout",
+        "int linear_before_reset",
+        "const int* activations",
+        "const float* activation_alpha",
+        "const float* activation_beta",
+        "int num_activations",
+        "float clip",
+        "int has_clip"
+      ],
+      "return": "void"
+    },
+    "hamming_window_forward": {
+      "args": [
+        "const Tensor* size_tensor",
+        "Tensor* output",
+        "int periodic"
+      ],
+      "return": "void"
+    },
+    "hann_window_forward": {
+      "args": [
+        "const Tensor* size_tensor",
+        "Tensor* output",
+        "int periodic"
+      ],
+      "return": "void"
+    },
+    "hard_sigmoid_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha",
+        "float beta"
+      ],
+      "return": "void"
+    },
+    "hard_swish_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "hardmax_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "identity_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "init_cos_lut": {
+      "args": [],
+      "return": "void"
+    },
+    "instance_norm_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "Tensor* output",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "isinf_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int detect_pos",
+        "int detect_neg"
+      ],
+      "return": "void"
+    },
+    "isnan_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "layer_norm_float_stash_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "Tensor* output",
+        "int axis",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "layer_norm_float_stash_multi_output_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "Tensor* output",
+        "Tensor* mean_output",
+        "Tensor* inv_std_output",
+        "int axis",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "layer_norm_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "Tensor* output",
+        "int axis",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "layer_norm_multi_output_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "const Tensor* B",
+        "Tensor* output",
+        "Tensor* mean_output",
+        "Tensor* inv_std_output",
+        "int axis",
+        "float epsilon"
+      ],
+      "return": "void"
+    },
+    "leaky_relu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "less_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "less_or_equal_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "linear_attention_forward": {
+      "args": [
+        "const Tensor* query",
+        "const Tensor* key",
+        "const Tensor* value",
+        "const Tensor* past_state",
+        "const Tensor* decay",
+        "const Tensor* beta",
+        "Tensor* output",
+        "Tensor* present_state",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int update_rule"
+      ],
+      "return": "void"
+    },
+    "llm_sample_logits_forward": {
+      "args": [
+        "const Tensor* logits",
+        "const Tensor* token_history",
+        "const Tensor* rng_uniform",
+        "Tensor* sampled_ids",
+        "int top_k",
+        "float temperature",
+        "float top_p",
+        "float min_p",
+        "float repetition_penalty",
+        "float presence_penalty",
+        "float frequency_penalty"
+      ],
+      "return": "void"
+    },
+    "llm_sample_logits_masked_forward": {
+      "args": [
+        "const Tensor* logits",
+        "const Tensor* history_ids",
+        "const Tensor* rng_uniform",
+        "const uint32_t* allowed_bitmask",
+        "int bitmask_words",
+        "Tensor* next_tokens",
+        "int top_k",
+        "float temperature",
+        "float top_p",
+        "float min_p",
+        "float repetition_penalty",
+        "float presence_penalty",
+        "float frequency_penalty"
+      ],
+      "return": "void"
+    },
+    "log_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "log_mel_filterbank_forward": {
+      "args": [
+        "const Tensor* waveform",
+        "const Tensor* window",
+        "const Tensor* mel_filters",
+        "Tensor* out",
+        "int n_fft",
+        "int hop_length",
+        "int center_pad",
+        "float log_floor"
+      ],
+      "return": "void"
+    },
+    "log_softmax_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "lp_normalization_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis",
+        "int p"
+      ],
+      "return": "void"
+    },
+    "lp_pool_forward": {
+      "args": [
+        "const Tensor* X",
+        "Tensor* Y",
+        "PoolParams* params",
+        "int p"
+      ],
+      "return": "void"
+    },
+    "lrn_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int size",
+        "float alpha",
+        "float beta",
+        "float bias"
+      ],
+      "return": "void"
+    },
+    "lstm_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* R",
+        "const Tensor* B",
+        "const Tensor* sequence_lens",
+        "const Tensor* initial_c_unused",
+        "const Tensor* initial_c",
+        "const Tensor* P",
+        "Tensor* Y",
+        "Tensor* Y_h",
+        "Tensor* Y_c",
+        "int hidden_size",
+        "int direction",
+        "int layout",
+        "int input_forget",
+        "const int* activations",
+        "const float* activation_alpha",
+        "const float* activation_beta",
+        "int num_activations",
+        "float clip",
+        "int has_clip"
+      ],
+      "return": "void"
+    },
+    "mamba_selective_scan_forward": {
+      "args": [
+        "const Tensor* u",
+        "const Tensor* delta",
+        "const Tensor* A",
+        "const Tensor* B_ssm",
+        "const Tensor* C_ssm",
+        "const Tensor* D_skip",
+        "const Tensor* z",
+        "const Tensor* delta_bias",
+        "const Tensor* past_state",
+        "Tensor* out",
+        "Tensor* present_state",
+        "int delta_softplus",
+        "int channel_last"
+      ],
+      "return": "void"
+    },
+    "matmul_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* Y"
+      ],
+      "return": "void"
+    },
+    "matmul_integer_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "const Tensor* AZeroPoint",
+        "const Tensor* BZeroPoint",
+        "Tensor* Y"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* zero_points",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N",
+        "int block_size",
+        "int bits"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_int8_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* zero_points",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N",
+        "int block_size",
+        "int bits"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_iq4nl_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_iq4nl_int8_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_q3k_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_q3k_int8_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_q4k_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N"
+      ],
+      "return": "void"
+    },
+    "matmul_nbits_q4k_int8_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_quant",
+        "const Tensor* scales",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int K",
+        "int N"
+      ],
+      "return": "void"
+    },
+    "matmul_transb_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B_nk",
+        "const Tensor* bias",
+        "Tensor* Y"
+      ],
+      "return": "void"
+    },
+    "max_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "max_pool_forward": {
+      "args": [
+        "const Tensor* X",
+        "Tensor* Y",
+        "PoolParams* params"
+      ],
+      "return": "void"
+    },
+    "max_roi_pool_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* rois",
+        "Tensor* Y",
+        "int pooled_h",
+        "int pooled_w",
+        "float spatial_scale"
+      ],
+      "return": "void"
+    },
+    "max_unpool_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* Indices",
+        "Tensor* Y",
+        "PoolParams* params"
+      ],
+      "return": "void"
+    },
+    "mean_forward": {
+      "args": [
+        "const Tensor** inputs",
+        "int num_inputs",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "mean_variance_normalization_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "mel_weight_matrix_forward": {
+      "args": [
+        "const Tensor* num_mel_bins",
+        "const Tensor* dft_length",
+        "const Tensor* sample_rate",
+        "const Tensor* lower_edge_hertz",
+        "const Tensor* upper_edge_hertz",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "min_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "mish_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "mod_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O",
+        "int fmod_mode"
+      ],
+      "return": "void"
+    },
+    "moe_ffn_forward": {
+      "args": [
+        "const Tensor* hidden_states",
+        "const Tensor* router_logits",
+        "const Tensor* expert_gate_up",
+        "const Tensor* expert_down",
+        "const Tensor* shared_gate_up",
+        "const Tensor* shared_down",
+        "Tensor* Y",
+        "int top_k",
+        "int renorm",
+        "int scoring_mode",
+        "float routed_scale"
+      ],
+      "return": "void"
+    },
+    "mul_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "multimodal_rope_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* cos_cache",
+        "const Tensor* sin_cache",
+        "const Tensor* position_ids",
+        "Tensor* output",
+        "int num_heads",
+        "int sec_t",
+        "int sec_h",
+        "int sec_w",
+        "int interleaved"
+      ],
+      "return": "void"
+    },
+    "multinomial_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int sample_size",
+        "uint32_t seed"
+      ],
+      "return": "void"
+    },
+    "neg_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "negative_log_likelihood_loss_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* target",
+        "const Tensor* weight",
+        "Tensor* output",
+        "int reduction",
+        "int has_ignore_index",
+        "int64_t ignore_index"
+      ],
+      "return": "void"
+    },
+    "non_max_suppression_forward": {
+      "args": [
+        "const Tensor* boxes",
+        "const Tensor* scores",
+        "Tensor* output",
+        "int max_output_boxes_per_class",
+        "float iou_threshold",
+        "float score_threshold",
+        "int center_point_box"
+      ],
+      "return": "int"
+    },
+    "nonzero_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "not_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "one_hot_forward": {
+      "args": [
+        "const Tensor* indices",
+        "const Tensor* values",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "or_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "orinflow_abi_version": {
+      "args": [],
+      "return": "int"
+    },
+    "orinflow_version_string": {
+      "args": [],
+      "return": "const char*"
+    },
+    "otbpe_bos_id": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otbpe_decode": {
+      "args": [
+        "const void* handle",
+        "const int32_t* ids",
+        "int num_ids",
+        "int skip_special",
+        "char* out_utf8",
+        "size_t max_bytes"
+      ],
+      "return": "size_t"
+    },
+    "otbpe_destroy": {
+      "args": [
+        "void* handle"
+      ],
+      "return": "void"
+    },
+    "otbpe_encode": {
+      "args": [
+        "const void* handle",
+        "const char* text_utf8",
+        "size_t text_len",
+        "int add_bos",
+        "int add_eos",
+        "int32_t* out_ids",
+        "int max_ids"
+      ],
+      "return": "int"
+    },
+    "otbpe_eos_id": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otbpe_load_buffer": {
+      "args": [
+        "const void* data",
+        "size_t size"
+      ],
+      "return": "void*"
+    },
+    "otbpe_load_file": {
+      "args": [
+        "const char* path"
+      ],
+      "return": "void*"
+    },
+    "otbpe_pretok_mode": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otbpe_token_bytes": {
+      "args": [
+        "const void* handle",
+        "int32_t token_id",
+        "const char** out_bytes",
+        "int* out_is_special"
+      ],
+      "return": "int"
+    },
+    "otbpe_vocab_size": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otlora_destroy": {
+      "args": [
+        "void* lora_handle"
+      ],
+      "return": "void"
+    },
+    "otlora_load_buffer": {
+      "args": [
+        "const void* data",
+        "size_t size"
+      ],
+      "return": "void*"
+    },
+    "otlora_load_file": {
+      "args": [
+        "const char* path"
+      ],
+      "return": "void*"
+    },
+    "otlora_num_entries": {
+      "args": [
+        "const void* lora_handle"
+      ],
+      "return": "int"
+    },
+    "otplan_active_lora_entries": {
+      "args": [
+        "const void* plan_handle"
+      ],
+      "return": "int"
+    },
+    "otplan_active_resident_bytes": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "size_t"
+    },
+    "otplan_arena_bytes": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "size_t"
+    },
+    "otplan_attach_lora": {
+      "args": [
+        "void* plan_handle",
+        "const void* lora_handle",
+        "float scale_mult"
+      ],
+      "return": "int"
+    },
+    "otplan_clone_workspace": {
+      "args": [
+        "const void* base_handle"
+      ],
+      "return": "void*"
+    },
+    "otplan_cuda_graph_captured": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_cuda_graph_launches": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_destroy": {
+      "args": [
+        "void* handle"
+      ],
+      "return": "void"
+    },
+    "otplan_detach_lora": {
+      "args": [
+        "void* plan_handle"
+      ],
+      "return": "int"
+    },
+    "otplan_evict_kv_window": {
+      "args": [
+        "void* handle",
+        "int sink_tokens",
+        "int keep_recent"
+      ],
+      "return": "int"
+    },
+    "otplan_execute": {
+      "args": [
+        "void* handle",
+        "const void* const* input_buffers",
+        "void* const* output_buffers"
+      ],
+      "return": "int"
+    },
+    "otplan_execute_dynamic": {
+      "args": [
+        "void* handle",
+        "const void* const* input_buffers",
+        "const int* input_ndims",
+        "const int* const* input_shapes",
+        "void* const* output_buffers",
+        "int* output_ndims",
+        "int* const* output_shapes",
+        "size_t* output_nbytes"
+      ],
+      "return": "int"
+    },
+    "otplan_export_kv_prefix": {
+      "args": [
+        "const void* handle",
+        "int num_tokens",
+        "void* out_buf",
+        "size_t buf_cap"
+      ],
+      "return": "int"
+    },
+    "otplan_export_kv_range": {
+      "args": [
+        "const void* handle",
+        "int start_token",
+        "int num_tokens",
+        "void* out_buf",
+        "size_t buf_cap"
+      ],
+      "return": "int"
+    },
+    "otplan_export_recurrent_state": {
+      "args": [
+        "const void* handle",
+        "void* out_buf",
+        "size_t buf_cap"
+      ],
+      "return": "int"
+    },
+    "otplan_footprint_bytes": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "size_t"
+    },
+    "otplan_hibernate": {
+      "args": [
+        "void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_import_kv_prefix": {
+      "args": [
+        "void* handle",
+        "int num_tokens",
+        "const void* in_buf",
+        "size_t buf_size"
+      ],
+      "return": "int"
+    },
+    "otplan_import_kv_range": {
+      "args": [
+        "void* handle",
+        "int dst_start_token",
+        "int num_tokens",
+        "int new_total_seq",
+        "const void* in_buf",
+        "size_t buf_size"
+      ],
+      "return": "int"
+    },
+    "otplan_import_recurrent_state": {
+      "args": [
+        "void* handle",
+        "const void* in_buf",
+        "size_t buf_size"
+      ],
+      "return": "int"
+    },
+    "otplan_input_meta": {
+      "args": [
+        "const void* handle",
+        "int index",
+        "int* out_dtype",
+        "int* out_ndim",
+        "int* out_shape",
+        "size_t* out_nbytes"
+      ],
+      "return": "int"
+    },
+    "otplan_input_name": {
+      "args": [
+        "const void* handle",
+        "int index"
+      ],
+      "return": "const char*"
+    },
+    "otplan_is_hibernated": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_is_mmapped": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_kv_bytes_per_token": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "size_t"
+    },
+    "otplan_kv_inplace_active": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_load_buffer": {
+      "args": [
+        "const void* data",
+        "size_t size"
+      ],
+      "return": "void*"
+    },
+    "otplan_load_file": {
+      "args": [
+        "const char* path"
+      ],
+      "return": "void*"
+    },
+    "otplan_num_inputs": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_num_outputs": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_num_steps": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_opcode_name": {
+      "args": [
+        "int opcode"
+      ],
+      "return": "const char*"
+    },
+    "otplan_output_meta": {
+      "args": [
+        "const void* handle",
+        "int index",
+        "int* out_dtype",
+        "int* out_ndim",
+        "int* out_shape",
+        "size_t* out_nbytes"
+      ],
+      "return": "int"
+    },
+    "otplan_output_name": {
+      "args": [
+        "const void* handle",
+        "int index"
+      ],
+      "return": "const char*"
+    },
+    "otplan_profiler_get_op_stats": {
+      "args": [
+        "uint64_t* out_calls",
+        "uint64_t* out_total_ns",
+        "uint64_t* out_max_ns",
+        "int max_opcodes"
+      ],
+      "return": "int"
+    },
+    "otplan_profiler_is_enabled": {
+      "args": [],
+      "return": "int"
+    },
+    "otplan_profiler_reset": {
+      "args": [],
+      "return": "void"
+    },
+    "otplan_profiler_set_enabled": {
+      "args": [
+        "int enable"
+      ],
+      "return": "void"
+    },
+    "otplan_recurrent_state_bytes": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "size_t"
+    },
+    "otplan_reset_state": {
+      "args": [
+        "void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_set_state_seq_len": {
+      "args": [
+        "void* handle",
+        "int new_seq_len"
+      ],
+      "return": "int"
+    },
+    "otplan_set_trt_shim_path": {
+      "args": [
+        "const char* shim_so_path",
+        "const char* plugin_so_path"
+      ],
+      "return": "void"
+    },
+    "otplan_state_seq_len": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_step_decode_sample": {
+      "args": [
+        "void* handle",
+        "const int64_t* input_tokens",
+        "int batch_size",
+        "const int64_t* history_ids",
+        "int history_len",
+        "int top_k",
+        "float temperature",
+        "float top_p",
+        "float min_p",
+        "float repetition_penalty",
+        "float presence_penalty",
+        "float frequency_penalty",
+        "const float* rng_uniform",
+        "int64_t* out_next_tokens"
+      ],
+      "return": "int"
+    },
+    "otplan_step_decode_sample_masked": {
+      "args": [
+        "void* handle",
+        "const int64_t* input_tokens",
+        "int batch_size",
+        "const int64_t* history_ids",
+        "int history_len",
+        "const uint32_t* allowed_bitmask",
+        "int bitmask_words",
+        "int top_k",
+        "float temperature",
+        "float top_p",
+        "float min_p",
+        "float repetition_penalty",
+        "float presence_penalty",
+        "float frequency_penalty",
+        "const float* rng_uniform",
+        "int64_t* out_next_tokens"
+      ],
+      "return": "int"
+    },
+    "otplan_uma_ro_fallback_used": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_uma_sample_watermark": {
+      "args": [
+        "uint64_t* out_u64_16",
+        "int* out_i32_10"
+      ],
+      "return": "void"
+    },
+    "otplan_uma_session_pool_active": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "int"
+    },
+    "otplan_unpooled_bytes": {
+      "args": [
+        "const void* handle"
+      ],
+      "return": "size_t"
+    },
+    "otplan_wake": {
+      "args": [
+        "void* handle",
+        "int prefetch_weights"
+      ],
+      "return": "int"
+    },
+    "pad_forward": {
+      "args": [
+        "const Tensor* data",
+        "Tensor* output",
+        "const Tensor* pads",
+        "const Tensor* constant_value",
+        "int mode"
+      ],
+      "return": "void"
+    },
+    "paged_attention_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* key_cache",
+        "const Tensor* value_cache",
+        "const Tensor* block_tables",
+        "const Tensor* context_lens",
+        "const Tensor* alibi_slopes",
+        "Tensor* Y",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "paged_kv_int4_append_state_forward": {
+      "args": [
+        "const Tensor* K",
+        "const Tensor* V",
+        "const Tensor* seq_pos",
+        "const Tensor* block_tables",
+        "const Tensor* past_kp",
+        "const Tensor* past_vp",
+        "const Tensor* past_ks",
+        "const Tensor* past_vs",
+        "const Tensor* past_ksum",
+        "const Tensor* past_vsum",
+        "Tensor* context_lens",
+        "Tensor* pres_kp",
+        "Tensor* pres_vp",
+        "Tensor* pres_ks",
+        "Tensor* pres_vs",
+        "Tensor* pres_ksum",
+        "Tensor* pres_vsum",
+        "int kv_num_heads",
+        "int use_hadamard"
+      ],
+      "return": "void"
+    },
+    "paged_kv_int4_dequant_tokens_forward": {
+      "args": [
+        "const Tensor* key_pool_i4",
+        "const Tensor* value_pool_i4",
+        "const Tensor* key_scales",
+        "const Tensor* value_scales",
+        "const Tensor* block_ids",
+        "const Tensor* block_offsets",
+        "Tensor* k_out",
+        "Tensor* v_out",
+        "int use_hadamard",
+        "int inverse_hadamard"
+      ],
+      "return": "void"
+    },
+    "paged_kv_int4_pack_tokens_forward": {
+      "args": [
+        "const Tensor* k_seq",
+        "const Tensor* v_seq",
+        "Tensor* key_pool_i4",
+        "Tensor* value_pool_i4",
+        "Tensor* key_scales",
+        "Tensor* value_scales",
+        "Tensor* key_running_sum",
+        "Tensor* value_running_sum",
+        "Tensor* key_summary",
+        "Tensor* value_summary",
+        "const Tensor* block_ids",
+        "const Tensor* block_offsets",
+        "int use_hadamard"
+      ],
+      "return": "void"
+    },
+    "paged_nsa_block_sparse_attention_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* key_cache",
+        "const Tensor* value_cache",
+        "const Tensor* block_tables",
+        "const Tensor* context_lens",
+        "const Tensor* key_summary",
+        "const Tensor* value_summary",
+        "const Tensor* attn_gate",
+        "const Tensor* branch_gates",
+        "Tensor* Y",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int top_k_blocks",
+        "int init_blocks",
+        "int local_window_tokens",
+        "int gate_mode",
+        "int tc_mode",
+        "float cmp_weight",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "paged_nsa_kv_int4_attention_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* key_cache_i4",
+        "const Tensor* value_cache_i4",
+        "const Tensor* key_scales",
+        "const Tensor* value_scales",
+        "const Tensor* block_tables",
+        "const Tensor* context_lens",
+        "const Tensor* key_summary",
+        "const Tensor* value_summary",
+        "const Tensor* attn_gate",
+        "const Tensor* branch_gates",
+        "Tensor* Y",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int top_k_blocks",
+        "int init_blocks",
+        "int local_window_tokens",
+        "int gate_mode",
+        "int tc_mode",
+        "int use_hadamard",
+        "int value_head_dim",
+        "float cmp_weight",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "pow_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "prelu_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* slope",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "qkv_rope_split_forward": {
+      "args": [
+        "const Tensor* qkv",
+        "const Tensor* cos_cache",
+        "const Tensor* sin_cache",
+        "const Tensor* position_ids",
+        "Tensor* Q_out",
+        "Tensor* K_out",
+        "Tensor* V_out",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "int rotary_dim",
+        "int interleaved"
+      ],
+      "return": "void"
+    },
+    "qlinear_conv_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* XScale",
+        "const Tensor* XZeroPoint",
+        "const Tensor* W",
+        "const Tensor* WScale",
+        "const Tensor* WZeroPoint",
+        "const Tensor* YScale",
+        "const Tensor* YZeroPoint",
+        "const Tensor* Bias",
+        "Tensor* Y",
+        "ConvParams* params"
+      ],
+      "return": "void"
+    },
+    "qlinear_matmul_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* AScale",
+        "const Tensor* AZeroPoint",
+        "const Tensor* B",
+        "const Tensor* BScale",
+        "const Tensor* BZeroPoint",
+        "const Tensor* YScale",
+        "const Tensor* YZeroPoint",
+        "Tensor* Y"
+      ],
+      "return": "void"
+    },
+    "quantize_linear_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* Scale",
+        "const Tensor* ZeroPoint",
+        "Tensor* Y"
+      ],
+      "return": "void"
+    },
+    "quantize_linear_forward_precision": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* Scale",
+        "const Tensor* ZeroPoint",
+        "Tensor* Y",
+        "int precision"
+      ],
+      "return": "void"
+    },
+    "quantize_linear_forward_precision_saturate": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* Scale",
+        "const Tensor* ZeroPoint",
+        "Tensor* Y",
+        "int precision",
+        "int saturate"
+      ],
+      "return": "void"
+    },
+    "quantized_kv_attention_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K_quant",
+        "const Tensor* V_quant",
+        "const Tensor* K_scale",
+        "const Tensor* V_scale",
+        "const Tensor* attn_bias",
+        "Tensor* Y",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap"
+      ],
+      "return": "void"
+    },
+    "quantized_kv_attention_strided_forward": {
+      "args": [
+        "const Tensor* Q",
+        "const Tensor* K_quant",
+        "const Tensor* V_quant",
+        "const Tensor* K_scale",
+        "const Tensor* V_scale",
+        "const Tensor* attn_bias",
+        "Tensor* Y",
+        "int q_num_heads",
+        "int kv_num_heads",
+        "float scale",
+        "int is_causal",
+        "int window_size",
+        "float softcap",
+        "int kv_seq_stride"
+      ],
+      "return": "void"
+    },
+    "qwen_patch_embed_3d_forward": {
+      "args": [
+        "const Tensor* frames",
+        "const Tensor* patch_weight",
+        "const Tensor* patch_bias",
+        "const Tensor* base_pos_embed",
+        "Tensor* output",
+        "int temporal_patch_size",
+        "int patch_h",
+        "int patch_w",
+        "int spatial_merge_size",
+        "int base_grid_h"
+      ],
+      "return": "void"
+    },
+    "random_normal_forward": {
+      "args": [
+        "Tensor* output",
+        "float mean",
+        "float scale",
+        "float seed"
+      ],
+      "return": "void"
+    },
+    "random_uniform_like_forward": {
+      "args": [
+        "Tensor* output",
+        "float low",
+        "float high",
+        "float seed"
+      ],
+      "return": "void"
+    },
+    "range_forward": {
+      "args": [
+        "const Tensor* start",
+        "const Tensor* limit",
+        "const Tensor* delta",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "range_stash_forward": {
+      "args": [
+        "const Tensor* start",
+        "const Tensor* limit",
+        "const Tensor* delta",
+        "Tensor* output",
+        "int stash_type"
+      ],
+      "return": "void"
+    },
+    "reciprocal_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "reduce_l1_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_l2_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_log_sum_exp_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_log_sum_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_max_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_mean_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_min_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_prod_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_sum_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "reduce_sum_square_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "ReduceParams* params"
+      ],
+      "return": "void"
+    },
+    "relu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "reshape_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "resize_ext_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "const double* scales",
+        "const double* roi",
+        "const int* active_axes",
+        "int num_active_axes",
+        "int coord_mode",
+        "int mode",
+        "int nearest_mode",
+        "float cubic_coeff_a",
+        "int exclude_outside",
+        "float extrapolation_value",
+        "int antialias"
+      ],
+      "return": "void"
+    },
+    "resize_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float* scales",
+        "int coord_mode",
+        "int mode",
+        "int nearest_mode"
+      ],
+      "return": "void"
+    },
+    "reverse_sequence_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* sequence_lens",
+        "Tensor* output",
+        "int time_axis",
+        "int batch_axis"
+      ],
+      "return": "void"
+    },
+    "rms_normalization_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* scale",
+        "Tensor* output",
+        "int axis",
+        "float epsilon",
+        "int stash_type"
+      ],
+      "return": "void"
+    },
+    "rnn_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W",
+        "const Tensor* R",
+        "const Tensor* B",
+        "const Tensor* sequence_lens",
+        "const Tensor* initial_h",
+        "Tensor* Y",
+        "Tensor* Y_h",
+        "int hidden_size",
+        "int direction",
+        "int layout",
+        "const int* activations",
+        "const float* activation_alpha",
+        "const float* activation_beta",
+        "int num_activations",
+        "float clip",
+        "int has_clip"
+      ],
+      "return": "void"
+    },
+    "roi_align_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* rois",
+        "const Tensor* batch_indices",
+        "Tensor* Y",
+        "int output_height",
+        "int output_width",
+        "int sampling_ratio",
+        "float spatial_scale",
+        "int mode",
+        "int coordinate_transformation_mode"
+      ],
+      "return": "void"
+    },
+    "rotary_embedding_forward": {
+      "args": [
+        "const Tensor* input",
+        "const Tensor* cos_cache",
+        "const Tensor* sin_cache",
+        "const Tensor* position_ids",
+        "Tensor* output",
+        "int num_heads",
+        "int rotary_embedding_dim",
+        "int interleaved"
+      ],
+      "return": "void"
+    },
+    "round_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "sam2_decode_masks_forward": {
+      "args": [
+        "const Tensor* img_tokens",
+        "const Tensor* hyper_in",
+        "const Tensor* up_weight",
+        "const Tensor* up_bias",
+        "Tensor* masks_out",
+        "int grid_h",
+        "int grid_w",
+        "int scale_factor",
+        "int act_gelu"
+      ],
+      "return": "void"
+    },
+    "scatter_elements_forward": {
+      "args": [
+        "Tensor* data",
+        "const Tensor* indices",
+        "const Tensor* updates",
+        "int axis",
+        "int reduction"
+      ],
+      "return": "void"
+    },
+    "scatter_nd_forward": {
+      "args": [
+        "Tensor* data",
+        "const Tensor* indices",
+        "const Tensor* updates",
+        "int reduction"
+      ],
+      "return": "void"
+    },
+    "selu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha",
+        "float gamma"
+      ],
+      "return": "void"
+    },
+    "shape_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "shrink_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float bias",
+        "float lambd"
+      ],
+      "return": "void"
+    },
+    "sigmoid_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "sign_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "sin_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "sinh_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "size_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "slice_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int* starts",
+        "int* steps"
+      ],
+      "return": "void"
+    },
+    "slice_tail_tokens_forward": {
+      "args": [
+        "const Tensor* X",
+        "Tensor* Y",
+        "int keep_k",
+        "int prefill_last_only"
+      ],
+      "return": "void"
+    },
+    "softmax_cross_entropy_loss_forward": {
+      "args": [
+        "const Tensor* scores",
+        "const Tensor* labels",
+        "const Tensor* weights",
+        "Tensor* loss_output",
+        "Tensor* log_prob_output",
+        "int reduction",
+        "int has_ignore_index",
+        "int64_t ignore_index"
+      ],
+      "return": "void"
+    },
+    "softmax_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int axis"
+      ],
+      "return": "void"
+    },
+    "softplus_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "softsign_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "space_to_depth_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int blocksize"
+      ],
+      "return": "void"
+    },
+    "space_to_depth_mode_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int blocksize",
+        "int mode"
+      ],
+      "return": "void"
+    },
+    "split_last_dim_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor** outputs",
+        "const int* split_sizes",
+        "int num_outputs"
+      ],
+      "return": "void"
+    },
+    "sqrt_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "stft_forward": {
+      "args": [
+        "const Tensor* signal",
+        "const Tensor* window",
+        "Tensor* output",
+        "int frame_step",
+        "int frame_length",
+        "int onesided"
+      ],
+      "return": "void"
+    },
+    "sub_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "sum_forward": {
+      "args": [
+        "const Tensor** inputs",
+        "int num_inputs",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "swiglu_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* Y",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "swish_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "tan_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "tanh_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "tensor_scatter_forward": {
+      "args": [
+        "const Tensor* past_cache",
+        "const Tensor* update",
+        "const Tensor* write_indices",
+        "Tensor* output",
+        "int axis",
+        "int mode"
+      ],
+      "return": "void"
+    },
+    "thresholded_relu_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "float alpha"
+      ],
+      "return": "void"
+    },
+    "tile_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output"
+      ],
+      "return": "void"
+    },
+    "topk_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* values",
+        "Tensor* indices",
+        "int axis",
+        "int largest",
+        "int sorted",
+        "int K"
+      ],
+      "return": "void"
+    },
+    "transpose_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int* perm"
+      ],
+      "return": "void"
+    },
+    "triangular_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* output",
+        "int k",
+        "int upper"
+      ],
+      "return": "void"
+    },
+    "trt_engine_step_forward": {
+      "args": [
+        "const Tensor* engine_blob",
+        "const Tensor* const* inputs",
+        "int num_inputs",
+        "Tensor* const* outputs",
+        "int num_outputs"
+      ],
+      "return": "int"
+    },
+    "unique_forward": {
+      "args": [
+        "const Tensor* input",
+        "Tensor* values",
+        "Tensor* indices",
+        "Tensor* inverse",
+        "Tensor* counts",
+        "int sorted"
+      ],
+      "return": "int"
+    },
+    "vision_linear_tc_forward": {
+      "args": [
+        "const Tensor* X",
+        "const Tensor* W_or_q4",
+        "const Tensor* W_scales",
+        "const Tensor* pre_scale",
+        "const Tensor* bias",
+        "Tensor* Y",
+        "int in_features",
+        "int out_features",
+        "int group_size",
+        "int hadamard_block",
+        "int act_mode",
+        "int tc_mode"
+      ],
+      "return": "void"
+    },
+    "vision_patch_embed_forward": {
+      "args": [
+        "const Tensor* image",
+        "const Tensor* patch_weight",
+        "const Tensor* patch_bias",
+        "const Tensor* pos_embed",
+        "Tensor* out",
+        "int patch_h",
+        "int patch_w",
+        "int normalize_norm"
+      ],
+      "return": "void"
+    },
+    "vision_token_merge_forward": {
+      "args": [
+        "const Tensor* tokens",
+        "Tensor* output",
+        "int grid_h",
+        "int grid_w",
+        "int merge_h",
+        "int merge_w",
+        "int mode"
+      ],
+      "return": "void"
+    },
+    "where_forward": {
+      "args": [
+        "const Tensor* Cond",
+        "const Tensor* X",
+        "const Tensor* Y",
+        "Tensor* O"
+      ],
+      "return": "void"
+    },
+    "xor_forward": {
+      "args": [
+        "const Tensor* A",
+        "const Tensor* B",
+        "Tensor* O"
+      ],
+      "return": "void"
+    }
+  },
+  "header": "tensor_ops/tensor_ops.h",
+  "schema_version": 1,
+  "structs": {
+    "ConvParams": [
+      "int* pads",
+      "int* strides",
+      "int* dilations",
+      "int group"
+    ],
+    "GraphExecStep": [
+      "int opcode",
+      "int num_inputs",
+      "int num_outputs",
+      "int inputs[12]",
+      "int outputs[8]",
+      "int iparams[16]",
+      "float fparams[4]",
+      "double dparams[24]"
+    ],
+    "PoolParams": [
+      "int* pads",
+      "int* strides",
+      "int* dilations",
+      "int* kernel_shape"
+    ],
+    "ReduceParams": [
+      "int* axes",
+      "int num_axes",
+      "int keepdims"
+    ],
+    "Tensor": [
+      "void* data",
+      "int* shape",
+      "int ndim",
+      "size_t size",
+      "DataType dtype"
+    ]
+  }
+}

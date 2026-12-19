@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: OrinFlow
+Description: OrinFlow Edge Hybrid C/CUDA/TensorRT Inference Framework
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lorinflow -ldl -lm -lpthread
+Cflags: -I${includedir}
