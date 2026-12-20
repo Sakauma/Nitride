@@ -256,6 +256,10 @@ def test_build_cuda_runtime_script_nvcc_forwarding_and_fresh_cache(tmp_path):
     fake_nvcc.write_text(
         f"""#!/usr/bin/env bash
 set -euo pipefail
+if [ "${{1:-}}" = "--version" ]; then
+  printf 'fake nvcc 12.8\\n'
+  exit 0
+fi
 printf '%s\\n' "$*" > "{log_file}"
 out=""
 while [ "$#" -gt 0 ]; do
@@ -284,7 +288,7 @@ printf 'mock_so\\n' > "$out"
     assert "Built online CUDA runtime library" in r1.stdout
 
     r2 = subprocess.run(
-        ["bash", str(script), "--output", str(out_so)],
+        ["bash", str(script), "--output", str(out_so), "--arch", "sm_80"],
         cwd=ROOT,
         env=env,
         text=True,

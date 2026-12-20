@@ -240,3 +240,6 @@ cache/
 wheelhouse/
 tmp_*.bin
 /planning/
+
+# build_cuda_runtime.sh sidecar identity/lock files (BUG-11)
+/.tensor_ops_cuda.so.*
