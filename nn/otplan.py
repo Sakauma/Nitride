@@ -624,7 +624,6 @@ class OTPlanSession:
         inst.device = self.device
         inst._handle = ch
         inst._plan_flags = getattr(self, "_plan_flags", 0)
-        inst._parent_keepalive = self
         inst._attached_lora = getattr(self, "_attached_lora", None)
         inst.num_inputs = self.num_inputs
         inst.num_outputs = self.num_outputs

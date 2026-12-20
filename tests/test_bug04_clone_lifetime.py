@@ -959,3 +959,646 @@ int main(int argc, char** argv) {
         f"STDOUT:\n{rproc.stdout}\nSTDERR:\n{rproc.stderr}"
     )
     assert "BUG04A_SW_RELEASE_HOOK_PASS" in rproc.stdout
+
+
+
+# === Section 4B: C++ Dynamic Library Lifetime & Python Keepalive Cleanup ===
+
+def _find_cpp20_compiler() -> str:
+    env_cxx = os.environ.get("CXX", "").strip()
+    candidates = [c for c in (env_cxx, "g++-13", "g++-12", "g++-11", "g++-10", "g++", "clang++") if c]
+    seen: set[str] = set()
+    for cand in candidates:
+        exe = shutil.which(cand)
+        if not exe or exe in seen:
+            continue
+        seen.add(exe)
+        probe = subprocess.run(
+            [exe, "-std=c++20", "-x", "c++", "-", "-fsyntax-only"],
+            input="#include <bit>\n#include <memory>\nint main(){return std::has_single_bit(8u)?0:1;}\n",
+            env=_clean_native_env(),
+            capture_output=True,
+            text=True,
+        )
+        if probe.returncode == 0:
+            return exe
+    pytest.skip("No C++20-capable compiler found for BUG-04B standalone C++ tests")
+
+
+def test_bug04b_cpp_session_raii_and_dlclose_order_mock_so(tmp_path: Path):
+    # Verify ot::Session shared ApiHolder RAII, exact dlclose ordering, and 0 LSan leaks.
+    gcc = shutil.which("gcc")
+    if not gcc:
+        pytest.skip("gcc not found")
+    cxx = _find_cpp20_compiler()
+
+    mock_c = tmp_path / "mock_otplan.c"
+    mock_so = tmp_path / "libmock_otplan.so"
+    mock_unmap_so = tmp_path / "libmock_otplan_unmap.so"
+    driver_cpp = tmp_path / "test_bug04b_raii.cpp"
+    driver_bin = tmp_path / "test_bug04b_raii"
+    evt_log = tmp_path / "events.log"
+
+    mock_c.write_text(
+        r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct MockHandle {
+    int id;
+    int alive;
+} MockHandle;
+
+static int g_next_id = 1;
+static int g_uma_enabled = 0;
+
+static void log_evt(const char* evt, int id) {
+    const char* p = getenv("MOCK_OTPLAN_LOG");
+    if (!p || !p[0]) return;
+    FILE* f = fopen(p, "a");
+    if (!f) return;
+    if (id >= 0) fprintf(f, "%s:%d\n", evt, id);
+    else fprintf(f, "%s\n", evt);
+    fclose(f);
+}
+
+__attribute__((destructor))
+static void mock_so_unload(void) {
+    log_evt("SO_UNLOAD", -1);
+}
+
+void* otplan_load_file(const char* path) {
+    if (!path || strcmp(path, "FAIL") == 0) {
+        log_evt("LOAD_FILE_FAIL", -1);
+        return NULL;
+    }
+    MockHandle* h = (MockHandle*)calloc(1, sizeof(MockHandle));
+    h->id = g_next_id++;
+    h->alive = 1;
+    log_evt("LOAD_FILE", h->id);
+    return h;
+}
+
+void* otplan_load_buffer(const void* data, size_t size) {
+    if (!data || size == 0 || (size >= 4 && memcmp(data, "FAIL", 4) == 0)) {
+        log_evt("LOAD_BUFFER_FAIL", -1);
+        return NULL;
+    }
+    MockHandle* h = (MockHandle*)calloc(1, sizeof(MockHandle));
+    h->id = g_next_id++;
+    h->alive = 1;
+    log_evt("LOAD_BUFFER", h->id);
+    return h;
+}
+
+void* otplan_clone_workspace(const void* base_handle) {
+    const MockHandle* b = (const MockHandle*)base_handle;
+    if (!b || !b->alive) return NULL;
+    MockHandle* c = (MockHandle*)calloc(1, sizeof(MockHandle));
+    c->id = g_next_id++;
+    c->alive = 1;
+    log_evt("CLONE", c->id);
+    return c;
+}
+
+void otplan_destroy(void* handle) {
+    MockHandle* h = (MockHandle*)handle;
+    if (!h) return;
+    log_evt("DESTROY", h->id);
+    h->alive = 0;
+    free(h);
+}
+
+int otplan_num_inputs(const void* handle) { (void)handle; return 1; }
+int otplan_num_outputs(const void* handle) { (void)handle; return 1; }
+int otplan_num_steps(const void* handle) { (void)handle; return 1; }
+size_t otplan_arena_bytes(const void* handle) { (void)handle; return 16; }
+size_t otplan_unpooled_bytes(const void* handle) { (void)handle; return 0; }
+const char* otplan_input_name(const void* handle, int idx) { (void)handle; (void)idx; return "x"; }
+const char* otplan_output_name(const void* handle, int idx) { (void)handle; (void)idx; return "y"; }
+
+int otplan_input_meta(const void* handle, int idx, int* dtype, int* ndim, int* shape, size_t* nbytes) {
+    (void)handle; (void)idx;
+    if (dtype) *dtype = 4;
+    if (ndim) *ndim = 1;
+    if (shape) shape[0] = 1;
+    if (nbytes) *nbytes = sizeof(float);
+    return 1;
+}
+
+int otplan_output_meta(const void* handle, int idx, int* dtype, int* ndim, int* shape, size_t* nbytes) {
+    (void)handle; (void)idx;
+    if (dtype) *dtype = 4;
+    if (ndim) *ndim = 1;
+    if (shape) shape[0] = 1;
+    if (nbytes) *nbytes = sizeof(float);
+    return 1;
+}
+
+int otplan_execute(void* handle, const void* const* inputs, void* const* outputs) {
+    MockHandle* h = (MockHandle*)handle;
+    if (!h || !h->alive || !inputs || !outputs || !inputs[0] || !outputs[0]) return 0;
+    float v = *(const float*)inputs[0];
+    *(float*)outputs[0] = v + (float)h->id;
+    log_evt("EXECUTE", h->id);
+    return 1;
+}
+
+void cuda_backend_set_uma_zero_copy(int enable) { g_uma_enabled = enable ? 1 : 0; }
+int cuda_backend_get_uma_zero_copy(void) { return g_uma_enabled; }
+size_t cuda_backend_uma_zero_copy_hits(void) { return 42; }
+''',
+        encoding="utf-8",
+    )
+
+    for so_out in (mock_so, mock_unmap_so):
+        res = subprocess.run(
+            [gcc, "-O2", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror", str(mock_c), "-o", str(so_out)],
+            env=_clean_native_env(),
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, f"Mock .so compile failed:\n{res.stderr}"
+
+    driver_cpp.write_text(
+        r'''
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+#include "otplan_cpp.hpp"
+
+extern "C" int __real_dlclose(void* handle);
+extern "C" int __wrap_dlclose(void* handle) {
+    const char* p = std::getenv("MOCK_OTPLAN_LOG");
+    if (p && p[0]) {
+        FILE* f = std::fopen(p, "a");
+        if (f) {
+            std::fprintf(f, "DLCLOSE\n");
+            std::fclose(f);
+        }
+    }
+    return __real_dlclose(handle);
+}
+
+static std::vector<std::string> read_events(const std::string& path) {
+    std::vector<std::string> evts;
+    std::ifstream ifs(path);
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (!line.empty()) evts.push_back(line);
+    }
+    return evts;
+}
+
+static void clear_log(const std::string& path) {
+    std::ofstream ofs(path, std::ios::trunc);
+}
+
+static void expect_eq(const std::vector<std::string>& got, const std::vector<std::string>& want, const char* tag) {
+    if (got != want) {
+        std::cerr << "[" << tag << "] EVENT MISMATCH!\nGot:\n";
+        for (const auto& s : got) std::cerr << "  " << s << "\n";
+        std::cerr << "Want:\n";
+        for (const auto& s : want) std::cerr << "  " << s << "\n";
+        std::exit(1);
+    }
+}
+
+static float run_one(ot::Session& sess, float x) {
+    float y = 0.0f;
+    const void* ins[1] = {&x};
+    void* outs[1] = {&y};
+    sess.run(std::span<const void* const>(ins, 1), std::span<void* const>(outs, 1));
+    return y;
+}
+
+static void move_self_helper(ot::Session& a, ot::Session& b) {
+    a = std::move(b);
+}
+
+int main(int argc, char** argv) {
+    assert(argc == 4);
+    std::string so_path = argv[1];
+    std::string so_unmap_path = argv[2];
+    std::string log_path = argv[3];
+    setenv("MOCK_OTPLAN_LOG", log_path.c_str(), 1);
+
+    // 1. Nested clone + parent destroy first: DLCLOSE strictly AFTER last DESTROY
+    clear_log(log_path);
+    {
+        auto parent = std::make_unique<ot::Session>("ok.otplan", so_path, true);
+        assert(parent->uma_zero_copy_enabled());
+        assert(parent->uma_zero_copy_hits() == 42);
+        ot::Session c1 = parent->clone_workspace();
+        ot::Session c2 = c1.clone_workspace();
+        parent.reset();
+
+        assert(c1.uma_zero_copy_enabled());
+        assert(c1.uma_zero_copy_hits() == 42);
+        assert(c1.raw_api().execute != nullptr);
+        assert(run_one(c1, 10.0f) == 12.0f);
+        {
+            ot::Session tmp(std::move(c1));
+            assert(c1.raw_handle() == nullptr);
+            assert(c1.raw_api().destroy == nullptr);
+        }
+        assert(run_one(c2, 20.0f) == 23.0f);
+    }
+    expect_eq(read_events(log_path), {
+        "LOAD_FILE:1", "CLONE:2", "CLONE:3",
+        "DESTROY:1", "EXECUTE:2", "DESTROY:2", "EXECUTE:3", "DESTROY:3",
+        "DLCLOSE",
+    }, "clone_dlclose_order");
+
+    // 2. Constructor failures (missing .so, load_file fail, load_buffer fail)
+    clear_log(log_path);
+    bool threw = false;
+    try { ot::Session bad("ok.otplan", "/nonexistent/libnope_bug04b.so"); }
+    catch (const std::runtime_error&) { threw = true; }
+    assert(threw);
+    expect_eq(read_events(log_path), {}, "ctor_fail_missing_so");
+
+    clear_log(log_path);
+    threw = false;
+    try { ot::Session bad("FAIL", so_path); }
+    catch (const std::runtime_error&) { threw = true; }
+    assert(threw);
+    expect_eq(read_events(log_path), {"LOAD_FILE_FAIL", "DLCLOSE"}, "ctor_fail_load_file");
+
+    clear_log(log_path);
+    threw = false;
+    const uint8_t bad_bytes[4] = {'F', 'A', 'I', 'L'};
+    try { ot::Session bad(std::span<const uint8_t>(bad_bytes, 4), so_path); }
+    catch (const std::runtime_error&) { threw = true; }
+    assert(threw);
+    expect_eq(read_events(log_path), {"LOAD_BUFFER_FAIL", "DLCLOSE"}, "ctor_fail_load_buffer");
+
+    // 3. Move ctor, self-move, and move-assignment over live session
+    clear_log(log_path);
+    {
+        const uint8_t ok_bytes[4] = {'O', 'K', '0', '1'};
+        ot::Session s1(std::span<const uint8_t>(ok_bytes, 4), so_path);
+        ot::Session s2(std::move(s1));
+        assert(s1.raw_handle() == nullptr);
+        assert(s1.raw_api().execute == nullptr);
+        float y_a = run_one(s2, 1.0f);
+        assert(y_a > 1.0f);
+        move_self_helper(s2, s2);
+        assert(run_one(s2, 2.0f) == y_a + 1.0f);
+        ot::Session s3 = s2.clone_workspace();
+        s2 = std::move(s3);
+        assert(s3.raw_handle() == nullptr);
+        assert(run_one(s2, 5.0f) > 5.0f);
+    }
+    auto m_evts = read_events(log_path);
+    assert(m_evts.size() == 8);
+    assert(m_evts[0].rfind("LOAD_BUFFER:", 0) == 0);
+    assert(m_evts[3].rfind("CLONE:", 0) == 0);
+    assert(m_evts[4].rfind("DESTROY:", 0) == 0);
+    assert(m_evts[5].rfind("EXECUTE:", 0) == 0);
+    assert(m_evts[6].rfind("DESTROY:", 0) == 0);
+    assert(m_evts[7] == "DLCLOSE");
+
+    // 4. Borrowed (owns_dl=false) and Owned (owns_dl=true) 3-arg ctors WITHOUT RTLD_NODELETE
+    auto open_no_nodelete = [&](OTPlanBackend* api) {
+        std::memset(api, 0, sizeof(*api));
+        void* h = dlopen(so_unmap_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        assert(h != nullptr);
+        api->dl_handle = h;
+        *(void**)(&api->load_file) = dlsym(h, "otplan_load_file");
+        *(void**)(&api->load_buffer) = dlsym(h, "otplan_load_buffer");
+        *(void**)(&api->destroy) = dlsym(h, "otplan_destroy");
+        *(void**)(&api->clone_workspace) = dlsym(h, "otplan_clone_workspace");
+        *(void**)(&api->num_inputs) = dlsym(h, "otplan_num_inputs");
+        *(void**)(&api->num_outputs) = dlsym(h, "otplan_num_outputs");
+        *(void**)(&api->execute) = dlsym(h, "otplan_execute");
+    };
+
+    clear_log(log_path);
+    OTPlanBackend raw_api{};
+    open_no_nodelete(&raw_api);
+    void* h1 = raw_api.load_file("ok.otplan");
+    assert(h1 != nullptr);
+    {
+        ot::Session parent(raw_api, h1, false);
+        assert(parent.raw_api().execute == raw_api.execute);
+        ot::Session child = parent.clone_workspace();
+        { ot::Session drop_parent(std::move(parent)); }
+        assert(run_one(child, 3.0f) == 5.0f);
+    }
+    expect_eq(read_events(log_path), {
+        "LOAD_FILE:1", "CLONE:2", "DESTROY:1", "EXECUTE:2", "DESTROY:2",
+    }, "borrowed_no_dlclose");
+    otplan_backend_close(&raw_api);
+    expect_eq(read_events(log_path), {
+        "LOAD_FILE:1", "CLONE:2", "DESTROY:1", "EXECUTE:2", "DESTROY:2", "DLCLOSE", "SO_UNLOAD",
+    }, "borrowed_manual_close");
+
+    clear_log(log_path);
+    OTPlanBackend owned_api{};
+    open_no_nodelete(&owned_api);
+    void* h2 = owned_api.load_file("ok.otplan");
+    assert(h2 != nullptr);
+    {
+        auto parent = std::make_unique<ot::Session>(owned_api, h2, true);
+        ot::Session child = parent->clone_workspace();
+        parent.reset();
+        assert(run_one(child, 4.0f) == 6.0f);
+    }
+    expect_eq(read_events(log_path), {
+        "LOAD_FILE:1", "CLONE:2", "DESTROY:1", "EXECUTE:2", "DESTROY:2", "DLCLOSE", "SO_UNLOAD",
+    }, "owned_3arg_true_unmap");
+
+    std::cout << "BUG04B_MOCK_CPP_RAII_PASS\n";
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+
+    cproc = subprocess.run(
+        [
+            cxx,
+            "-std=c++20",
+            "-O1",
+            "-g",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            f"-I{REPO_ROOT / 'c_runtime'}",
+            str(driver_cpp),
+            "-Wl,--wrap=dlclose",
+            "-ldl",
+            "-o",
+            str(driver_bin),
+        ],
+        cwd=str(REPO_ROOT),
+        env=_clean_native_env(),
+        capture_output=True,
+        text=True,
+    )
+    assert cproc.returncode == 0, f"BUG-04B mock C++ compile failed:\n{cproc.stderr}"
+
+    run_env = _clean_native_env()
+    run_env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"
+    run_env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
+    rproc = subprocess.run(
+        [str(driver_bin), str(mock_so), str(mock_unmap_so), str(evt_log)],
+        cwd=str(tmp_path),
+        env=run_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert rproc.returncode == 0, (
+        f"BUG-04B mock C++ test failed (rc={rproc.returncode}):\n"
+        f"STDOUT:\n{rproc.stdout}\nSTDERR:\n{rproc.stderr}"
+    )
+    assert "BUG04B_MOCK_CPP_RAII_PASS" in rproc.stdout
+
+
+def test_bug04b_cpp_standalone_real_backend_dlclose_and_exec(tmp_path: Path):
+    # Standalone C++ process (without Python preloading .so) verifying real CPU + CUDA backends.
+    cxx = _find_cpp20_compiler()
+    plan_path = _export_stateful_const_plan(tmp_path / "cpp_real_plan.otplan")
+    cpu_so = REPO_ROOT / "tensor_ops.so"
+    assert cpu_so.is_file(), "tensor_ops.so must be built before running BUG-04B standalone C++ test"
+
+    backends: list[tuple[str, Path]] = [("cpu", cpu_so)]
+    env_cuda_so = os.environ.get("ORINFLOW_BUG04B_CUDA_SO", "").strip()
+    if env_cuda_so and Path(env_cuda_so).is_file():
+        backends.append(("cuda_env", Path(env_cuda_so)))
+    else:
+        import nn as _nn
+
+        rt = _nn.cuda_runtime_stats()
+        if rt.get("available") and rt.get("library_path") and Path(rt["library_path"]).is_file():
+            backends.append(("cuda_loaded", Path(rt["library_path"])))
+
+    driver_cpp = tmp_path / "test_bug04b_real_backend.cpp"
+    driver_bin = tmp_path / "test_bug04b_real_backend"
+    driver_cpp.write_text(
+        r'''
+#include <atomic>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+#include "otplan_cpp.hpp"
+
+static std::atomic<int> g_dlclose_count{0};
+
+extern "C" int __real_dlclose(void* handle);
+extern "C" int __wrap_dlclose(void* handle) {
+    g_dlclose_count.fetch_add(1, std::memory_order_seq_cst);
+    return __real_dlclose(handle);
+}
+
+static const float W_ADD[8] = {1.5f, -2.25f, 3.75f, 4.125f, -5.5f, 6.0f, -7.25f, 8.5f};
+static const float B_ADD[8] = {0.25f, 0.5f, 0.75f, 1.0f, -0.25f, -0.5f, -0.75f, -1.0f};
+
+static void verify_outputs(const std::vector<uint8_t>& bytes, const float* x, const float* past) {
+    assert(bytes.size() == 8 * sizeof(float));
+    const float* y = reinterpret_cast<const float*>(bytes.data());
+    for (int i = 0; i < 8; ++i) {
+        float exp_y = x[i] + W_ADD[i] + past[i] + B_ADD[i];
+        assert(std::fabs(y[i] - exp_y) < 1e-4f);
+    }
+}
+
+static void run_scenario(const std::string& plan_path, const std::string& so_path, bool from_buffer) {
+    g_dlclose_count.store(0);
+    std::vector<uint8_t> plan_bytes;
+    if (from_buffer) {
+        std::ifstream ifs(plan_path, std::ios::binary);
+        assert(ifs.good());
+        plan_bytes.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+        assert(!plan_bytes.empty());
+    }
+
+    const float x1[8] = {1, 2, 3, 4, -1, -2, -3, -4};
+    const float x2[8] = {0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f};
+    const float zeros[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+
+    {
+        std::unique_ptr<ot::Session> parent = from_buffer
+            ? std::make_unique<ot::Session>(std::span<const uint8_t>(plan_bytes), so_path)
+            : std::make_unique<ot::Session>(plan_path, so_path);
+
+        const void* in1[1] = {x1};
+        auto p_out = parent->run_allocated(std::span<const void* const>(in1, 1));
+        verify_outputs(p_out[0], x1, zeros);
+
+        ot::Session child = parent->clone_workspace();
+        ot::Session grandchild = child.clone_workspace();
+
+        // Destroy parent while child and grandchild are alive: dlclose MUST NOT have run!
+        parent.reset();
+        assert(g_dlclose_count.load() == 0);
+
+        // Cloned workspace starts with fresh zeroed state (sharing immutable weights only).
+        const void* in2[1] = {x2};
+        auto c_out = child.run_allocated(std::span<const void* const>(in2, 1));
+        verify_outputs(c_out[0], x2, zeros);
+
+        // Dynamic execution path on child after parent destruction (accumulates child's own state)
+        auto c_dyn = child.run_dynamic_allocated({x2}, {{2, 4}});
+        float after_c_x2[8] = {0};
+        for (int i = 0; i < 8; ++i) after_c_x2[i] = x2[i] + W_ADD[i];
+        verify_outputs(c_dyn[0].data, x2, after_c_x2);
+
+        // Destroy child via temporary move; grandchild must still keep library open & isolated!
+        { ot::Session drop_child(std::move(child)); }
+        assert(g_dlclose_count.load() == 0);
+
+        auto gc_out = grandchild.run_allocated(std::span<const void* const>(in2, 1));
+        verify_outputs(gc_out[0], x2, zeros);
+        assert(g_dlclose_count.load() == 0);
+    }
+    // Strictly one dlclose after last handle (grandchild) was destroyed!
+    assert(g_dlclose_count.load() == 1);
+}
+
+int main(int argc, char** argv) {
+    assert(argc == 3);
+    run_scenario(argv[1], argv[2], false);
+    run_scenario(argv[1], argv[2], true);
+    std::cout << "BUG04B_REAL_CPP_STANDALONE_PASS\n";
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+
+    cproc = subprocess.run(
+        [
+            cxx,
+            "-std=c++20",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            f"-I{REPO_ROOT / 'c_runtime'}",
+            str(driver_cpp),
+            "-Wl,--wrap=dlclose",
+            "-ldl",
+            "-o",
+            str(driver_bin),
+        ],
+        cwd=str(REPO_ROOT),
+        env=_clean_native_env(),
+        capture_output=True,
+        text=True,
+    )
+    assert cproc.returncode == 0, f"BUG-04B real C++ compile failed:\n{cproc.stderr}"
+
+    for label, so_path in backends:
+        rproc = subprocess.run(
+            [str(driver_bin), str(plan_path), str(so_path)],
+            cwd=str(tmp_path),
+            env=_clean_native_env(),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert rproc.returncode == 0, (
+            f"BUG-04B standalone C++ failed on {label} ({so_path}, rc={rproc.returncode}):\n"
+            f"STDOUT:\n{rproc.stdout}\nSTDERR:\n{rproc.stderr}"
+        )
+        assert "BUG04B_REAL_CPP_STANDALONE_PASS" in rproc.stdout
+
+
+def _run_python_clone_gc_and_lora_check(tmp_path: Path, device: str) -> None:
+    import gc
+    import weakref
+    from nn.hadamard_lora import export_lora_to_otlora
+    from nn.otplan import OTLoraAdapter
+
+    plan_path = _export_stateful_const_plan(tmp_path / f"py_keepalive_{device}.otplan")
+    lora_path = tmp_path / f"py_keepalive_{device}.otlora"
+    rng = np.random.default_rng(20261241)
+    export_lora_to_otlora(
+        [
+            {
+                "step_index": 99,
+                "A": rng.standard_normal((4, 2)).astype(np.float32) * 0.05,
+                "B": rng.standard_normal((2, 4)).astype(np.float32) * 0.05,
+                "scale": 1.0,
+            }
+        ],
+        lora_path,
+    )
+
+    x1 = np.array([[1.0, 2.0, 3.0, 4.0], [-1.0, -2.0, -3.0, -4.0]], dtype=np.float32)
+    x2 = np.full((2, 4), 0.5, dtype=np.float32)
+    zeros = np.zeros((2, 4), dtype=np.float32)
+    after_x2 = x2 + _W_ADD
+
+    for use_bytes in (False, True):
+        src = plan_path.read_bytes() if use_bytes else plan_path
+        parent = OTPlanSession(src, device=device)
+        lora = OTLoraAdapter(lora_path, device=device)
+        parent.attach_lora(lora, scale=1.0)
+        parent_ref = weakref.ref(parent)
+        lora_ref = weakref.ref(lora)
+
+        y_p = parent.run(x1).data
+        np.testing.assert_allclose(y_p, x1 + _W_ADD + zeros + _B_ADD, atol=1e-4)
+
+        child = parent.clone_workspace()
+        assert not hasattr(child, "_parent_keepalive")
+        assert child._lib is not None
+        assert child._attached_lora is lora
+
+        # Drop Python references to parent & local lora: parent MUST be GC'd, while child keeps _lib & _attached_lora alive!
+        del parent
+        del lora
+        gc.collect()
+        assert parent_ref() is None, "parent session was still kept alive after clone_workspace()"
+        assert lora_ref() is not None, "attached LoRA adapter must stay alive while child references it"
+
+        y_c = child.run(x2).data
+        np.testing.assert_allclose(y_c, x2 + _W_ADD + zeros + _B_ADD, atol=1e-4)
+
+        y_cd = child.run_dynamic(x2).data
+        np.testing.assert_allclose(y_cd, x2 + _W_ADD + after_x2 + _B_ADD, atol=1e-4)
+
+        child.close()
+
+        # Also verify explicit parent.close() before child execution
+        parent2 = OTPlanSession(src, device=device)
+        parent2.run(x1)
+        child2 = parent2.clone_workspace()
+        parent2.close()
+        y_c2 = child2.run(x2).data
+        np.testing.assert_allclose(y_c2, x2 + _W_ADD + zeros + _B_ADD, atol=1e-4)
+        child2.close()
+
+
+def test_bug04b_python_clone_no_parent_keepalive_gc_and_lora_cpu(tmp_path: Path):
+    # Python clone_workspace() drops _parent_keepalive, keeps _lib & LoRA alive on CPU.
+    _run_python_clone_gc_and_lora_check(tmp_path, device="cpu")
+
+
+def test_bug04b_python_clone_no_parent_keepalive_gc_and_lora_cuda(tmp_path: Path):
+    # Python clone_workspace() drops _parent_keepalive, keeps _lib & LoRA alive on CUDA.
+    import nn as _nn
+
+    if not _nn.cuda_is_available():
+        pytest.skip("CUDA backend not loaded")
+    _run_python_clone_gc_and_lora_check(tmp_path, device="cuda")
+    assert _nn.cuda_runtime_stats()["cached_weight_count"] == 0

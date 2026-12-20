@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "otplan_runtime.h"
 
@@ -207,9 +209,9 @@ public:
         const std::string& trt_plugin_path = ""
     ) {
         init_backend(backend_so_path, enable_uma, trt_shim_path, trt_plugin_path);
-        m_handle = m_api.load_file(plan_path.c_str());
+        m_handle = api().load_file(plan_path.c_str());
         if (!m_handle) {
-            otplan_backend_close(&m_api);
+            m_api_holder.reset();
             throw std::runtime_error("Failed to load .otplan model: " + plan_path);
         }
     }
@@ -226,9 +228,9 @@ public:
         const SessionOptions& opts = {}
     ) {
         init_backend(backend_so_path, opts.enable_uma, opts.trt_shim_path, opts.trt_plugin_path);
-        m_handle = m_api.load_buffer(plan_bytes.data(), plan_bytes.size());
+        m_handle = api().load_buffer(plan_bytes.data(), plan_bytes.size());
         if (!m_handle) {
-            otplan_backend_close(&m_api);
+            m_api_holder.reset();
             throw std::runtime_error("Failed to load .otplan model from memory span");
         }
     }
@@ -237,45 +239,51 @@ public:
     Session& operator=(const Session&) = delete;
 
     Session(Session&& other) noexcept
-        : m_api(other.m_api),
-          m_handle(other.m_handle),
-          m_set_uma(other.m_set_uma),
-          m_get_uma(other.m_get_uma),
-          m_uma_hits(other.m_uma_hits),
-          m_uma_alloc(other.m_uma_alloc),
-          m_uma_free(other.m_uma_free),
-          m_owns_dl(other.m_owns_dl) {
-        std::memset(&other.m_api, 0, sizeof(other.m_api));
+        : m_api_holder(std::move(other.m_api_holder)),
+          m_handle(other.m_handle) {
         other.m_handle = nullptr;
-        other.m_owns_dl = false;
+    }
+
+    Session& operator=(Session&& other) noexcept {
+        if (this != &other) {
+            release_session();
+            m_api_holder = std::move(other.m_api_holder);
+            m_handle = other.m_handle;
+            other.m_handle = nullptr;
+        }
+        return *this;
     }
 
     ~Session() {
-        if (m_handle && m_api.destroy) m_api.destroy(m_handle);
-        if (m_owns_dl) otplan_backend_close(&m_api);
+        release_session();
     }
 
     Session(OTPlanBackend borrowed_api, void* cloned_handle, bool owns_dl)
-        : m_api(borrowed_api), m_handle(cloned_handle), m_owns_dl(owns_dl) {}
+        : m_api_holder(make_api_holder(borrowed_api, owns_dl)),
+          m_handle(cloned_handle) {}
 
     static constexpr bool is_valid_hadamard_block(size_t block_size) noexcept {
         return std::has_single_bit(block_size);
     }
 
     Session clone_workspace() const {
-        if (!m_api.clone_workspace) {
+        const OTPlanBackend& a = api();
+        if (!a.clone_workspace) {
             throw std::runtime_error("Backend does not export otplan_clone_workspace");
         }
-        void* ch = m_api.clone_workspace(m_handle);
+        if (!m_handle) {
+            throw std::runtime_error("Cannot clone empty or moved-from Session");
+        }
+        void* ch = a.clone_workspace(m_handle);
         if (!ch) {
             throw std::runtime_error("otplan_clone_workspace failed");
         }
-        return Session(m_api, ch, false);
+        return Session(m_api_holder, ch);
     }
 
     bool export_kv_range(int start_token, int num_tokens, void* out_buf, size_t buf_cap) const {
-        if (!m_api.export_kv_range) return false;
-        return m_api.export_kv_range(m_handle, start_token, num_tokens, out_buf, buf_cap) != 0;
+        if (!api().export_kv_range) return false;
+        return api().export_kv_range(m_handle, start_token, num_tokens, out_buf, buf_cap) != 0;
     }
 
     bool export_kv_range(int start_token, int num_tokens, std::span<uint8_t> out_buf) const {
@@ -283,8 +291,8 @@ public:
     }
 
     bool import_kv_range(int dst_start_token, int num_tokens, int new_total_seq, const void* in_buf, size_t buf_size) {
-        if (!m_api.import_kv_range) return false;
-        return m_api.import_kv_range(m_handle, dst_start_token, num_tokens, new_total_seq, in_buf, buf_size) != 0;
+        if (!api().import_kv_range) return false;
+        return api().import_kv_range(m_handle, dst_start_token, num_tokens, new_total_seq, in_buf, buf_size) != 0;
     }
 
     bool import_kv_range(int dst_start_token, int num_tokens, int new_total_seq, std::span<const uint8_t> in_buf) {
@@ -292,65 +300,65 @@ public:
     }
 
     void attach_lora(const LoraAdapter& lora, float scale_mult = 1.0f) {
-        if (!m_api.attach_lora || !m_api.attach_lora(m_handle, lora.raw_handle(), scale_mult)) {
+        if (!api().attach_lora || !api().attach_lora(m_handle, lora.raw_handle(), scale_mult)) {
             throw std::runtime_error("otplan_attach_lora failed");
         }
     }
 
     void attach_lora_raw(const void* lora_handle, float scale_mult = 1.0f) {
-        if (!m_api.attach_lora || !m_api.attach_lora(m_handle, lora_handle, scale_mult)) {
+        if (!api().attach_lora || !api().attach_lora(m_handle, lora_handle, scale_mult)) {
             throw std::runtime_error("otplan_attach_lora failed");
         }
     }
 
     void detach_lora() {
-        if (m_api.detach_lora) m_api.detach_lora(m_handle);
+        if (api().detach_lora) api().detach_lora(m_handle);
     }
 
     int active_lora_entries() const {
-        return m_api.active_lora_entries ? m_api.active_lora_entries(m_handle) : 0;
+        return api().active_lora_entries ? api().active_lora_entries(m_handle) : 0;
     }
 
-    const OTPlanBackend& raw_api() const { return m_api; }
+    const OTPlanBackend& raw_api() const { return api(); }
     void* raw_handle() const { return m_handle; }
 
-    int num_inputs() const { return m_api.num_inputs(m_handle); }
-    int num_outputs() const { return m_api.num_outputs(m_handle); }
-    int num_steps() const { return m_api.num_steps(m_handle); }
-    size_t arena_bytes() const { return m_api.arena_bytes(m_handle); }
-    size_t unpooled_bytes() const { return m_api.unpooled_bytes(m_handle); }
-    bool is_cuda() const { return m_api.is_cuda != 0; }
-    bool is_mmapped() const { return m_api.is_mmapped ? (m_api.is_mmapped(m_handle) != 0) : false; }
-    bool is_hibernated() const { return m_api.is_hibernated ? (m_api.is_hibernated(m_handle) != 0) : false; }
-    size_t footprint_bytes() const { return m_api.footprint_bytes ? m_api.footprint_bytes(m_handle) : (arena_bytes() + unpooled_bytes()); }
-    size_t active_resident_bytes() const { return m_api.active_resident_bytes ? m_api.active_resident_bytes(m_handle) : footprint_bytes(); }
-    void hibernate() { if (m_api.hibernate && !m_api.hibernate(m_handle)) throw std::runtime_error("otplan_hibernate failed"); }
-    void wake(bool prefetch = true) { if (m_api.wake && !m_api.wake(m_handle, prefetch ? 1 : 0)) throw std::runtime_error("otplan_wake failed"); }
-    bool uma_session_pool_active() const { return m_api.uma_session_pool_active ? (m_api.uma_session_pool_active(m_handle) != 0) : false; }
-    bool uma_ro_fallback_used() const { return m_api.uma_ro_fallback_used ? (m_api.uma_ro_fallback_used(m_handle) != 0) : false; }
-    bool kv_inplace_active() const { return m_api.kv_inplace_active ? (m_api.kv_inplace_active(m_handle) != 0) : false; }
+    int num_inputs() const { return api().num_inputs(m_handle); }
+    int num_outputs() const { return api().num_outputs(m_handle); }
+    int num_steps() const { return api().num_steps(m_handle); }
+    size_t arena_bytes() const { return api().arena_bytes(m_handle); }
+    size_t unpooled_bytes() const { return api().unpooled_bytes(m_handle); }
+    bool is_cuda() const { return api().is_cuda != 0; }
+    bool is_mmapped() const { return api().is_mmapped ? (api().is_mmapped(m_handle) != 0) : false; }
+    bool is_hibernated() const { return api().is_hibernated ? (api().is_hibernated(m_handle) != 0) : false; }
+    size_t footprint_bytes() const { return api().footprint_bytes ? api().footprint_bytes(m_handle) : (arena_bytes() + unpooled_bytes()); }
+    size_t active_resident_bytes() const { return api().active_resident_bytes ? api().active_resident_bytes(m_handle) : footprint_bytes(); }
+    void hibernate() { if (api().hibernate && !api().hibernate(m_handle)) throw std::runtime_error("otplan_hibernate failed"); }
+    void wake(bool prefetch = true) { if (api().wake && !api().wake(m_handle, prefetch ? 1 : 0)) throw std::runtime_error("otplan_wake failed"); }
+    bool uma_session_pool_active() const { return api().uma_session_pool_active ? (api().uma_session_pool_active(m_handle) != 0) : false; }
+    bool uma_ro_fallback_used() const { return api().uma_ro_fallback_used ? (api().uma_ro_fallback_used(m_handle) != 0) : false; }
+    bool kv_inplace_active() const { return api().kv_inplace_active ? (api().kv_inplace_active(m_handle) != 0) : false; }
 
     void configure_trt_bridge(const std::string& shim_so, const std::string& plugin_so = "") {
-        if (m_api.set_trt_shim_path) {
-            m_api.set_trt_shim_path(
+        if (api().set_trt_shim_path) {
+            api().set_trt_shim_path(
                 shim_so.empty() ? nullptr : shim_so.c_str(),
                 plugin_so.empty() ? nullptr : plugin_so.c_str()
             );
         }
     }
 
-    bool cuda_graph_captured() const { return m_api.cuda_graph_captured ? (m_api.cuda_graph_captured(m_handle) != 0) : false; }
-    int cuda_graph_launches() const { return m_api.cuda_graph_launches ? m_api.cuda_graph_launches(m_handle) : 0; }
-    bool has_step_decode_sample() const { return m_api.step_decode_sample != nullptr; }
+    bool cuda_graph_captured() const { return api().cuda_graph_captured ? (api().cuda_graph_captured(m_handle) != 0) : false; }
+    int cuda_graph_launches() const { return api().cuda_graph_launches ? api().cuda_graph_launches(m_handle) : 0; }
+    bool has_step_decode_sample() const { return api().step_decode_sample != nullptr; }
 
     void set_state_seq_len(int new_seq_len) {
-        if (!m_api.set_state_seq_len || !m_api.set_state_seq_len(m_handle, new_seq_len)) {
+        if (!api().set_state_seq_len || !api().set_state_seq_len(m_handle, new_seq_len)) {
             throw std::runtime_error("otplan_set_state_seq_len failed");
         }
     }
 
     void evict_kv_window(int sink_tokens, int keep_recent) {
-        if (!m_api.evict_kv_window || !m_api.evict_kv_window(m_handle, sink_tokens, keep_recent)) {
+        if (!api().evict_kv_window || !api().evict_kv_window(m_handle, sink_tokens, keep_recent)) {
             throw std::runtime_error("otplan_evict_kv_window failed");
         }
     }
@@ -367,11 +375,11 @@ public:
         float frequency_penalty,
         float rng_u
     ) {
-        if (!m_api.step_decode_sample) {
+        if (!api().step_decode_sample) {
             throw std::runtime_error("Backend does not export otplan_step_decode_sample");
         }
         int64_t out_tok = 0;
-        int ok = m_api.step_decode_sample(
+        int ok = api().step_decode_sample(
             m_handle,
             &input_tok,
             1,
@@ -393,7 +401,7 @@ public:
         return out_tok;
     }
 
-    bool has_step_decode_sample_masked() const { return m_api.step_decode_sample_masked != nullptr; }
+    bool has_step_decode_sample_masked() const { return api().step_decode_sample_masked != nullptr; }
 
     int64_t step_decode_sample_masked_one(
         int64_t input_tok,
@@ -408,11 +416,11 @@ public:
         float frequency_penalty,
         float rng_u
     ) {
-        if (!m_api.step_decode_sample_masked) {
+        if (!api().step_decode_sample_masked) {
             throw std::runtime_error("Backend does not export otplan_step_decode_sample_masked");
         }
         int64_t out_tok = 0;
-        int ok = m_api.step_decode_sample_masked(
+        int ok = api().step_decode_sample_masked(
             m_handle,
             &input_tok,
             1,
@@ -436,19 +444,19 @@ public:
         return out_tok;
     }
 
-    int state_seq_len() const { return m_api.state_seq_len ? m_api.state_seq_len(m_handle) : 0; }
+    int state_seq_len() const { return api().state_seq_len ? api().state_seq_len(m_handle) : 0; }
 
     size_t kv_bytes_per_token() const {
-        return m_api.kv_bytes_per_token ? m_api.kv_bytes_per_token(m_handle) : 0;
+        return api().kv_bytes_per_token ? api().kv_bytes_per_token(m_handle) : 0;
     }
 
     size_t recurrent_state_bytes() const {
-        return m_api.recurrent_state_bytes ? m_api.recurrent_state_bytes(m_handle) : 0;
+        return api().recurrent_state_bytes ? api().recurrent_state_bytes(m_handle) : 0;
     }
 
     bool export_recurrent_state(void* out_buf, size_t buf_cap) const {
-        if (!m_api.export_recurrent_state) return false;
-        return m_api.export_recurrent_state(m_handle, out_buf, buf_cap) != 0;
+        if (!api().export_recurrent_state) return false;
+        return api().export_recurrent_state(m_handle, out_buf, buf_cap) != 0;
     }
 
     bool export_recurrent_state(std::span<uint8_t> out_buf) const {
@@ -466,8 +474,8 @@ public:
     }
 
     bool import_recurrent_state(const void* in_buf, size_t buf_size) {
-        if (!m_api.import_recurrent_state) return false;
-        return m_api.import_recurrent_state(m_handle, in_buf, buf_size) != 0;
+        if (!api().import_recurrent_state) return false;
+        return api().import_recurrent_state(m_handle, in_buf, buf_size) != 0;
     }
 
     bool import_recurrent_state(std::span<const uint8_t> in_buf) {
@@ -476,7 +484,7 @@ public:
     }
 
     std::vector<uint8_t> export_kv_prefix(int num_tokens) const {
-        if (!m_api.export_kv_prefix) {
+        if (!api().export_kv_prefix) {
             throw std::runtime_error("Backend does not export otplan_export_kv_prefix");
         }
         if (num_tokens < 0 || num_tokens > state_seq_len()) {
@@ -486,7 +494,7 @@ public:
         size_t total_b = static_cast<size_t>(num_tokens) * bpt;
         std::vector<uint8_t> out(total_b, 0);
         if (total_b > 0) {
-            if (!m_api.export_kv_prefix(m_handle, num_tokens, out.data(), total_b)) {
+            if (!api().export_kv_prefix(m_handle, num_tokens, out.data(), total_b)) {
                 throw std::runtime_error("otplan_export_kv_prefix failed");
             }
         }
@@ -498,7 +506,7 @@ public:
     }
 
     void import_kv_prefix(int num_tokens, const uint8_t* data, size_t len) {
-        if (!m_api.import_kv_prefix) {
+        if (!api().import_kv_prefix) {
             throw std::runtime_error("Backend does not export otplan_import_kv_prefix");
         }
         size_t bpt = kv_bytes_per_token();
@@ -509,7 +517,7 @@ public:
             reset_state();
             return;
         }
-        if (!m_api.import_kv_prefix(m_handle, num_tokens, data, len)) {
+        if (!api().import_kv_prefix(m_handle, num_tokens, data, len)) {
             throw std::runtime_error("otplan_import_kv_prefix failed");
         }
     }
@@ -625,23 +633,23 @@ public:
     }
 
     bool uma_zero_copy_enabled() const {
-        return m_get_uma ? (m_get_uma() != 0) : false;
+        return (m_api_holder && m_api_holder->get_uma) ? (m_api_holder->get_uma() != 0) : false;
     }
 
     void set_uma_zero_copy(bool enable) {
-        if (m_set_uma) m_set_uma(enable ? 1 : 0);
+        if (m_api_holder && m_api_holder->set_uma) m_api_holder->set_uma(enable ? 1 : 0);
     }
 
     size_t uma_zero_copy_hits() const {
-        return m_uma_hits ? m_uma_hits() : 0;
+        return (m_api_holder && m_api_holder->uma_hits) ? m_api_holder->uma_hits() : 0;
     }
 
     void* alloc_uma_buffer(size_t nbytes) const {
-        return m_uma_alloc ? m_uma_alloc(nbytes) : nullptr;
+        return (m_api_holder && m_api_holder->uma_alloc) ? m_api_holder->uma_alloc(nbytes) : nullptr;
     }
 
     void free_uma_buffer(void* ptr) const {
-        if (ptr && m_uma_free) m_uma_free(ptr);
+        if (ptr && m_api_holder && m_api_holder->uma_free) m_api_holder->uma_free(ptr);
     }
 
     template <ContiguousTensorElement T>
@@ -658,7 +666,7 @@ public:
     }
 
     void reset_state() {
-        if (m_api.reset_state && !m_api.reset_state(m_handle)) {
+        if (api().reset_state && !api().reset_state(m_handle)) {
             throw std::runtime_error("otplan_reset_state failed");
         }
     }
@@ -666,20 +674,20 @@ public:
     TensorInfo input_info(int index) const {
         int dt = 0, ndim = 0, shp[8] = {0};
         size_t nb = 0;
-        if (!m_api.input_meta(m_handle, index, &dt, &ndim, shp, &nb)) {
+        if (!api().input_meta(m_handle, index, &dt, &ndim, shp, &nb)) {
             throw std::out_of_range("Invalid input index");
         }
-        const char* nm = m_api.input_name(m_handle, index);
+        const char* nm = api().input_name(m_handle, index);
         return TensorInfo{nm ? nm : "", dt, std::vector<int>(shp, shp + ndim), nb};
     }
 
     TensorInfo output_info(int index) const {
         int dt = 0, ndim = 0, shp[8] = {0};
         size_t nb = 0;
-        if (!m_api.output_meta(m_handle, index, &dt, &ndim, shp, &nb)) {
+        if (!api().output_meta(m_handle, index, &dt, &ndim, shp, &nb)) {
             throw std::out_of_range("Invalid output index");
         }
-        const char* nm = m_api.output_name(m_handle, index);
+        const char* nm = api().output_name(m_handle, index);
         return TensorInfo{nm ? nm : "", dt, std::vector<int>(shp, shp + ndim), nb};
     }
 
@@ -689,7 +697,7 @@ public:
         }
         const void* const* in_ptr = inputs.empty() ? nullptr : inputs.data();
         void* const* out_ptr = outputs.empty() ? nullptr : outputs.data();
-        if (!m_api.execute(m_handle, in_ptr, out_ptr)) {
+        if (!api().execute(m_handle, in_ptr, out_ptr)) {
             throw std::runtime_error("otplan_execute failed");
         }
     }
@@ -724,10 +732,10 @@ public:
         int* const* output_shapes = nullptr,
         size_t* output_nbytes = nullptr
     ) {
-        if (!m_api.execute_dynamic) {
+        if (!api().execute_dynamic) {
             throw std::runtime_error("Backend does not export otplan_execute_dynamic");
         }
-        if (!m_api.execute_dynamic(
+        if (!api().execute_dynamic(
                 m_handle,
                 input_buffers,
                 input_ndims,
@@ -744,7 +752,7 @@ public:
         const std::vector<const void*>& inputs,
         const std::vector<std::vector<int>>& input_shapes
     ) {
-        if (!m_api.execute_dynamic) {
+        if (!api().execute_dynamic) {
             throw std::runtime_error("Backend does not export otplan_execute_dynamic");
         }
         int n_in = num_inputs();
@@ -766,7 +774,7 @@ public:
             out_shp_ptrs[static_cast<size_t>(o)] = out_shapes_flat.data() + static_cast<size_t>(o) * 8U;
         }
         const void* const* in_ptr = inputs.empty() ? nullptr : inputs.data();
-        if (!m_api.execute_dynamic(
+        if (!api().execute_dynamic(
                 m_handle,
                 in_ptr,
                 in_ndims.empty() ? nullptr : in_ndims.data(),
@@ -787,7 +795,7 @@ public:
             results[static_cast<size_t>(o)].data.resize(nb > 0 ? nb : 1, 0);
             out_ptrs[static_cast<size_t>(o)] = results[static_cast<size_t>(o)].data.data();
         }
-        if (!m_api.execute_dynamic(
+        if (!api().execute_dynamic(
                 m_handle,
                 in_ptr,
                 in_ndims.empty() ? nullptr : in_ndims.data(),
@@ -802,21 +810,21 @@ public:
     }
 
     void reset_gdn_wy_stats() const noexcept {
-        if (m_api.gdn_wy_reset_stats) m_api.gdn_wy_reset_stats();
+        if (api().gdn_wy_reset_stats) api().gdn_wy_reset_stats();
     }
 
     bool set_gdn_wy_policy(int tc_mode, int chunk_size = 64, int min_wy_seq_len = 16) const noexcept {
-        if (!m_api.gdn_wy_set_default_policy) return false;
-        m_api.gdn_wy_set_default_policy(tc_mode, chunk_size, min_wy_seq_len);
+        if (!api().gdn_wy_set_default_policy) return false;
+        api().gdn_wy_set_default_policy(tc_mode, chunk_size, min_wy_seq_len);
         return true;
     }
 
     GdnWyTelemetryStats gdn_wy_stats() const noexcept {
         GdnWyTelemetryStats st{};
-        if (!m_api.gdn_wy_get_stats) return st;
+        if (!api().gdn_wy_get_stats) return st;
         uint64_t cnt[10] = {0};
         int prm[2] = {0};
-        m_api.gdn_wy_get_stats(cnt, prm);
+        api().gdn_wy_get_stats(cnt, prm);
         st.available = true;
         st.total_calls = cnt[0];
         st.wy_fp16_tc_calls = cnt[1];
@@ -835,21 +843,21 @@ public:
 
 
     void reset_nsa_stats() const noexcept {
-        if (m_api.nsa_reset_stats) m_api.nsa_reset_stats();
+        if (api().nsa_reset_stats) api().nsa_reset_stats();
     }
 
     bool set_nsa_policy(int tc_mode, int block_size = 64, int top_k_blocks = 4, int window_tokens = -1) const noexcept {
-        if (!m_api.nsa_set_default_policy) return false;
-        m_api.nsa_set_default_policy(tc_mode, block_size, top_k_blocks, window_tokens);
+        if (!api().nsa_set_default_policy) return false;
+        api().nsa_set_default_policy(tc_mode, block_size, top_k_blocks, window_tokens);
         return true;
     }
 
     NsaTelemetryStats nsa_stats() const noexcept {
         NsaTelemetryStats st{};
-        if (!m_api.nsa_get_stats) return st;
+        if (!api().nsa_get_stats) return st;
         uint64_t cnt[12] = {0};
         int prm[4] = {0};
-        m_api.nsa_get_stats(cnt, prm);
+        api().nsa_get_stats(cnt, prm);
         st.available = true;
         st.prefill_calls = cnt[0];
         st.paged_decode_calls = cnt[1];
@@ -871,15 +879,15 @@ public:
     }
 
     void reset_nsa_int4_stats() const noexcept {
-        if (m_api.nsa_int4_reset_stats) m_api.nsa_int4_reset_stats();
+        if (api().nsa_int4_reset_stats) api().nsa_int4_reset_stats();
     }
 
     NsaInt4TelemetryStats nsa_int4_stats() const noexcept {
         NsaInt4TelemetryStats st{};
-        if (!m_api.nsa_int4_get_stats) return st;
+        if (!api().nsa_int4_get_stats) return st;
         uint64_t cnt[8] = {0};
         int prm[4] = {0};
-        m_api.nsa_int4_get_stats(cnt, prm);
+        api().nsa_int4_get_stats(cnt, prm);
         st.available = true;
         st.int4_paged_decode_calls = cnt[0];
         st.hadamard_rotations = cnt[1];
@@ -897,21 +905,21 @@ public:
     }
 
     void reset_vision_tc_stats() const noexcept {
-        if (m_api.vision_tc_reset_stats) m_api.vision_tc_reset_stats();
+        if (api().vision_tc_reset_stats) api().vision_tc_reset_stats();
     }
 
     bool set_vision_tc_policy(int tc_mode, bool enable_patch_tc = true) const noexcept {
-        if (!m_api.vision_tc_set_default_policy) return false;
-        m_api.vision_tc_set_default_policy(tc_mode, enable_patch_tc ? 1 : 0);
+        if (!api().vision_tc_set_default_policy) return false;
+        api().vision_tc_set_default_policy(tc_mode, enable_patch_tc ? 1 : 0);
         return true;
     }
 
     VisionTcTelemetryStats vision_tc_stats() const noexcept {
         VisionTcTelemetryStats st{};
-        if (!m_api.vision_tc_get_stats) return st;
+        if (!api().vision_tc_get_stats) return st;
         uint64_t cnt[12] = {0};
         int prm[4] = {0};
-        m_api.vision_tc_get_stats(cnt, prm);
+        api().vision_tc_get_stats(cnt, prm);
         st.available = true;
         st.linear_tc_calls = cnt[0];
         st.patch_tc_calls = cnt[1];
@@ -933,62 +941,113 @@ public:
     }
 
     void reset_uma_peak() const noexcept {
-        if (m_api.uma_reset_peak) m_api.uma_reset_peak();
+        if (api().uma_reset_peak) api().uma_reset_peak();
     }
 
     bool set_profiler_enabled(bool enable) const noexcept {
-        if (!m_api.profiler_set_enabled) return false;
-        m_api.profiler_set_enabled(enable ? 1 : 0);
+        if (!api().profiler_set_enabled) return false;
+        api().profiler_set_enabled(enable ? 1 : 0);
         return true;
     }
 
     bool profiler_enabled() const noexcept {
-        return m_api.profiler_is_enabled ? (m_api.profiler_is_enabled() != 0) : false;
+        return api().profiler_is_enabled ? (api().profiler_is_enabled() != 0) : false;
     }
 
     void reset_profiler() const noexcept {
-        if (m_api.profiler_reset) m_api.profiler_reset();
+        if (api().profiler_reset) api().profiler_reset();
     }
 
     std::string opcode_name(int opcode) const {
-        const char* s = m_api.opcode_name ? m_api.opcode_name(opcode) : nullptr;
+        const char* s = api().opcode_name ? api().opcode_name(opcode) : nullptr;
         return s ? std::string(s) : std::string("UnknownOp");
     }
 
 private:
+    struct ApiHolder {
+        OTPlanBackend api{};
+        bool owns_dl = false;
+        void (*set_uma)(int) = nullptr;
+        int (*get_uma)(void) = nullptr;
+        size_t (*uma_hits)(void) = nullptr;
+        void* (*uma_alloc)(size_t) = nullptr;
+        void (*uma_free)(void*) = nullptr;
+
+        ApiHolder(OTPlanBackend backend_api, bool own_dl) noexcept
+            : api(backend_api), owns_dl(own_dl) {}
+
+        ApiHolder(const ApiHolder&) = delete;
+        ApiHolder& operator=(const ApiHolder&) = delete;
+
+        void resolve_uma_symbols() noexcept {
+            if (!api.dl_handle) return;
+            *(void**)(&set_uma) = dlsym(api.dl_handle, "cuda_backend_set_uma_zero_copy");
+            *(void**)(&get_uma) = dlsym(api.dl_handle, "cuda_backend_get_uma_zero_copy");
+            *(void**)(&uma_hits) = dlsym(api.dl_handle, "cuda_backend_uma_zero_copy_hits");
+            *(void**)(&uma_alloc) = dlsym(api.dl_handle, "cuda_uma_alloc");
+            *(void**)(&uma_free) = dlsym(api.dl_handle, "cuda_uma_free");
+        }
+
+        ~ApiHolder() {
+            if (owns_dl) {
+                otplan_backend_close(&api);
+            }
+        }
+    };
+
+    static std::shared_ptr<ApiHolder> make_api_holder(OTPlanBackend backend_api, bool owns_dl) {
+        try {
+            return std::make_shared<ApiHolder>(backend_api, owns_dl);
+        } catch (...) {
+            if (owns_dl) {
+                otplan_backend_close(&backend_api);
+            }
+            throw;
+        }
+    }
+
+    Session(std::shared_ptr<ApiHolder> api_holder, void* cloned_handle) noexcept
+        : m_api_holder(std::move(api_holder)),
+          m_handle(cloned_handle) {}
+
+    const OTPlanBackend& api() const noexcept {
+        static const OTPlanBackend k_empty_api{};
+        return m_api_holder ? m_api_holder->api : k_empty_api;
+    }
+
+    void release_session() noexcept {
+        if (m_handle && m_api_holder && m_api_holder->api.destroy) {
+            m_api_holder->api.destroy(m_handle);
+        }
+        m_handle = nullptr;
+        m_api_holder.reset();
+    }
+
     void init_backend(
         const std::string& backend_so_path,
         bool enable_uma,
         const std::string& trt_shim_path,
         const std::string& trt_plugin_path
     ) {
-        if (!otplan_backend_open(&m_api, backend_so_path.c_str())) {
+        OTPlanBackend opened{};
+        if (!otplan_backend_open(&opened, backend_so_path.c_str())) {
             throw std::runtime_error("Failed to load backend library: " + backend_so_path);
         }
-        *(void**)(&m_set_uma) = dlsym(m_api.dl_handle, "cuda_backend_set_uma_zero_copy");
-        *(void**)(&m_get_uma) = dlsym(m_api.dl_handle, "cuda_backend_get_uma_zero_copy");
-        *(void**)(&m_uma_hits) = dlsym(m_api.dl_handle, "cuda_backend_uma_zero_copy_hits");
-        *(void**)(&m_uma_alloc) = dlsym(m_api.dl_handle, "cuda_uma_alloc");
-        *(void**)(&m_uma_free) = dlsym(m_api.dl_handle, "cuda_uma_free");
-        if (enable_uma && m_set_uma) {
-            m_set_uma(1);
+        m_api_holder = make_api_holder(opened, true);
+        m_api_holder->resolve_uma_symbols();
+        if (enable_uma && m_api_holder->set_uma) {
+            m_api_holder->set_uma(1);
         }
-        if ((!trt_shim_path.empty() || !trt_plugin_path.empty()) && m_api.set_trt_shim_path) {
-            m_api.set_trt_shim_path(
+        if ((!trt_shim_path.empty() || !trt_plugin_path.empty()) && m_api_holder->api.set_trt_shim_path) {
+            m_api_holder->api.set_trt_shim_path(
                 trt_shim_path.empty() ? nullptr : trt_shim_path.c_str(),
                 trt_plugin_path.empty() ? nullptr : trt_plugin_path.c_str()
             );
         }
     }
 
-    OTPlanBackend m_api{};
+    std::shared_ptr<ApiHolder> m_api_holder;
     void* m_handle = nullptr;
-    void (*m_set_uma)(int) = nullptr;
-    int (*m_get_uma)(void) = nullptr;
-    size_t (*m_uma_hits)(void) = nullptr;
-    void* (*m_uma_alloc)(size_t) = nullptr;
-    void (*m_uma_free)(void*) = nullptr;
-    bool m_owns_dl = true;
 };
 
 }
