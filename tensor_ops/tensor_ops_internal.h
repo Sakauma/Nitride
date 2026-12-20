@@ -16,7 +16,7 @@
 
 #define MAX_NDIM 16
 
-#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && !defined(__SANITIZE_ADDRESS__)
+#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && !defined(__SANITIZE_ADDRESS__) && defined(TENSOR_OPS_ENABLE_TARGET_CLONES)
 #define TENSOR_TARGET_CLONES __attribute__((target_clones("arch=x86-64-v4", "arch=x86-64-v3", "default")))
 #else
 #define TENSOR_TARGET_CLONES

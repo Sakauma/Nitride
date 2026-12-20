@@ -47,7 +47,80 @@ all: $(TARGET)
 
 $(TARGET): $(SRCS) $(HEADERS)
 	@echo "Compiling C extension..."
-	$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDFLAGS)
+	@set -e; \
+	tc_flag=""; \
+	if [ "$(UNAME_M)" = "x86_64" ]; then \
+		probe_dir="$$(mktemp -d)"; \
+		trap 'rm -rf "$$probe_dir"' EXIT; \
+		printf '%s\n' \
+			'#include <stddef.h>' \
+			'#if !defined(__GNUC__) || defined(__clang__) || !defined(__x86_64__) || defined(__SANITIZE_ADDRESS__)' \
+			'#error "target_clones x86_64 GCC multiversioning not applicable"' \
+			'#endif' \
+			'__attribute__((target_clones("arch=x86-64-v4", "arch=x86-64-v3", "default")))' \
+			'static float orinflow_tc_probe_sum(const float* a, size_t n) {' \
+			'    float s = 0.0f;' \
+			'    for (size_t i = 0; i < n; ++i) { s += a[i]; }' \
+			'    return s;' \
+			'}' \
+			'float orinflow_tc_probe_entry(const float* a, size_t n);' \
+			'float orinflow_tc_probe_entry(const float* a, size_t n) {' \
+			'    return orinflow_tc_probe_sum(a, n);' \
+			'}' > "$$probe_dir/probe.c"; \
+		if $(CC) $(CFLAGS) -o "$$probe_dir/probe.so" "$$probe_dir/probe.c" $(LDFLAGS) >/dev/null 2>"$$probe_dir/probe.err"; then \
+			probe_ok=1; \
+			cc_mach="$$($(CC) -dumpmachine 2>/dev/null || true)"; \
+			is_cross=0; \
+			case " $(CFLAGS) $(LDFLAGS) " in *"--sysroot"*) is_cross=1 ;; esac; \
+			if [ -n "$${CROSS_COMPILE:-}" ]; then is_cross=1; fi; \
+			if [ -n "$$cc_mach" ]; then \
+				case "$$cc_mach" in x86_64*linux*) ;; *) is_cross=1 ;; esac; \
+			fi; \
+			if [ "$$is_cross" -eq 0 ]; then \
+				printf '%s\n' \
+					'#include <dlfcn.h>' \
+					'#include <math.h>' \
+					'#include <stddef.h>' \
+					'#include <string.h>' \
+					'typedef float (*entry_fn)(const float*, size_t);' \
+					'int main(int argc, char** argv) {' \
+					'    if (argc < 2) return 2;' \
+					'    void* h = dlopen(argv[1], RTLD_NOW);' \
+					'    if (!h) return 3;' \
+					'    void* sym = dlsym(h, "orinflow_tc_probe_entry");' \
+					'    if (!sym) { dlclose(h); return 4; }' \
+					'    entry_fn fn = NULL;' \
+					'    memcpy(&fn, &sym, sizeof(fn));' \
+					'    const float a[4] = {1.0f, 2.0f, 3.0f, 4.0f};' \
+					'    float r = fn(a, 4);' \
+					'    dlclose(h);' \
+					'    return (fabsf(r - 10.0f) <= 1e-5f) ? 0 : 5;' \
+					'}' > "$$probe_dir/probe_run.c"; \
+				if ! $(CC) -O0 "$$probe_dir/probe_run.c" -o "$$probe_dir/probe_run" -ldl -lm >/dev/null 2>>"$$probe_dir/probe.err" || \
+				   ! "$$probe_dir/probe_run" "$$probe_dir/probe.so" >/dev/null 2>>"$$probe_dir/probe.err"; then \
+					probe_ok=0; \
+				fi; \
+			fi; \
+			if [ "$$probe_ok" -eq 1 ]; then \
+				tc_flag="-DTENSOR_OPS_ENABLE_TARGET_CLONES=1"; \
+				echo "INFO: target_clones(x86-64-v4/v3) probe passed for $(CC); enabling multiversioning ($$tc_flag)."; \
+			else \
+				echo "INFO: target_clones(x86-64-v4/v3) runtime load/call probe failed for $(CC); falling back to generic optimized build (CFLAGS: $(CFLAGS))."; \
+			fi; \
+		else \
+			first_err="$$(grep -m1 -E 'error:' "$$probe_dir/probe.err" 2>/dev/null || head -n 1 "$$probe_dir/probe.err" 2>/dev/null || true)"; \
+			echo "INFO: target_clones(x86-64-v4/v3) probe unsupported for $(CC) ($${first_err:-compile/link failed}); falling back to generic optimized build (CFLAGS: $(CFLAGS))."; \
+		fi; \
+		rm -rf "$$probe_dir"; \
+		trap - EXIT; \
+	fi; \
+	if [ -n "$$tc_flag" ]; then \
+		echo "$(CC) $(CFLAGS) $$tc_flag -o $@ $(SRCS) $(LDFLAGS)"; \
+		$(CC) $(CFLAGS) $$tc_flag -o $@ $(SRCS) $(LDFLAGS); \
+	else \
+		echo "$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDFLAGS)"; \
+		$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDFLAGS); \
+	fi
 	rm -f nn/$(TARGET)
 	@echo "Build successful: $(TARGET)"
 
