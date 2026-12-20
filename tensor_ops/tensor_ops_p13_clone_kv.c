@@ -37,7 +37,10 @@ void* otplan_clone_workspace(const void* base_handle) {
     c->const_blob_bytes = b->const_blob_bytes;
     c->const_blob = b->const_blob;
     c->owns_const_blob = 0;
-    c->is_mmapped = 0;
+    c->is_mmapped = b->is_mmapped;
+    c->mmap_base = b->mmap_base;
+    c->mmap_size = b->mmap_size;
+    c->shared_weights = otplan_sw_retain(b->shared_weights);
     c->active_lora = b->active_lora;
     c->lora_scale_mult = b->lora_scale_mult;
 

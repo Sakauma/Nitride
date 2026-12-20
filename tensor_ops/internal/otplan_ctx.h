@@ -4,6 +4,7 @@
 #include "../tensor_ops_internal.h"
 #include "otplan_format.h"
 #include "otlora_format.h"
+#include "otplan_shared_weights.h"
 
 typedef struct {
     int past_slot;
@@ -50,6 +51,7 @@ typedef struct {
     size_t* arena_caps;
     OTPlanStateBinding* states;
     uint8_t* const_blob;
+    OTPlanSharedWeights* shared_weights;
     const OTLoraContext* active_lora;
     float lora_scale_mult;
     uint64_t dummy_word;

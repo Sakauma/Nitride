@@ -27,10 +27,7 @@ void otplan_destroy(void* handle) {
         for (uint32_t i = 0; i < ctx->num_state_bindings; ++i) free(ctx->states[i].buf);
         free(ctx->states);
     }
-    if (ctx->owns_const_blob && ctx->const_blob) free(ctx->const_blob);
-    if (ctx->is_mmapped && ctx->mmap_base && ctx->mmap_size > 0) {
-        munmap(ctx->mmap_base, ctx->mmap_size);
-    }
+    otplan_sw_release(ctx->shared_weights);
     free(ctx->arena_caps); free(ctx->steps); free(ctx->slots);
     free(ctx->slot_arena_ids); free(ctx->slot_kinds); free(ctx->slot_caps);
     free(ctx->init_sizes); free(ctx->init_ndims); free(ctx->init_shapes);
@@ -57,6 +54,8 @@ static OTPlanContext* otplan_parse_internal(const void* data, size_t size, int z
 
     OTPlanContext* ctx = (OTPlanContext*)calloc(1, sizeof(OTPlanContext));
     if (!ctx) return NULL;
+    ctx->shared_weights = otplan_sw_create((size_t)hdr.const_blob_bytes);
+    if (!ctx->shared_weights) { free(ctx); return NULL; }
     ctx->num_slots = hdr.num_slots;
     ctx->num_steps = hdr.num_steps;
     ctx->num_inputs = hdr.num_inputs;
@@ -125,12 +124,14 @@ static OTPlanContext* otplan_parse_internal(const void* data, size_t size, int z
         if (aligned_off > size || size - aligned_off < (size_t)hdr.const_blob_bytes) { otplan_destroy(ctx); return NULL; }
         if (zero_copy_mmap && (((uintptr_t)(base + aligned_off)) % 16U == 0U)) {
             ctx->const_blob = (uint8_t*)(uintptr_t)(base + aligned_off);
-            ctx->owns_const_blob = 0;
+            ctx->shared_weights->const_blob = ctx->const_blob;
+            ctx->shared_weights->owns_const_blob = 0;
         } else {
             ctx->const_blob = (uint8_t*)otplan_aligned_alloc64((size_t)hdr.const_blob_bytes);
             if (!ctx->const_blob) { otplan_destroy(ctx); return NULL; }
             memcpy(ctx->const_blob, base + aligned_off, (size_t)hdr.const_blob_bytes);
-            ctx->owns_const_blob = 1;
+            ctx->shared_weights->const_blob = ctx->const_blob;
+            ctx->shared_weights->owns_const_blob = 1;
         }
     }
 
@@ -227,6 +228,7 @@ void* otplan_load_file(const char* path) {
                     munmap(mptr, msz);
                     return NULL;
                 }
+                otplan_sw_attach_mmap(ctx->shared_weights, mptr, msz);
                 ctx->mmap_base = mptr;
                 ctx->mmap_size = msz;
                 ctx->is_mmapped = 1;
