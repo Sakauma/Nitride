@@ -610,7 +610,7 @@ void cuda_uma_free(void* host_ptr);
 int cuda_uma_register_host(const void* host_ptr, size_t nbytes);
 int cuda_uma_register_readonly_host(const void* host_ptr, size_t nbytes);
 void cuda_uma_unregister_host(const void* host_ptr);
-void crt_gated_deltanet_scalar_seq_forward(
+int crt_gated_deltanet_scalar_seq_forward(
     const Tensor* qkv, const Tensor* z,
     const Tensor* b_gate, const Tensor* a_gate,
     const Tensor* conv_weight, const Tensor* conv_bias,

@@ -1350,22 +1350,6 @@ void nsa_block_sparse_attention_forward(
     uint64_t actual_bytes_acc = (cfg.num_qt > 1) ? (cmp_build_bytes + sparse_tile_bytes) : sparse_tile_bytes;
     uint64_t saved_bytes = (dense_bytes_acc > actual_bytes_acc) ? (dense_bytes_acc - actual_bytes_acc) : 0ULL;
 
-    st_tel.prefill_calls.fetch_add(1, std::memory_order_relaxed);
-    if (cfg.eff_tc == NSA_TC_MODE_FP16_TC) st_tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else if (cfg.eff_tc == NSA_TC_MODE_BF16_TC) st_tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else st_tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
-    st_tel.total_candidate_blocks.fetch_add(cand_blks_acc, std::memory_order_relaxed);
-    st_tel.selected_active_blocks.fetch_add(sel_blks_acc, std::memory_order_relaxed);
-    if (cand_blks_acc > sel_blks_acc) st_tel.skipped_kv_blocks.fetch_add(cand_blks_acc - sel_blks_acc, std::memory_order_relaxed);
-    if (cfg.eff_tc != NSA_TC_MODE_FP32) st_tel.mma_16x16x16_tiles.fetch_add(mma_tiles_acc, std::memory_order_relaxed);
-    st_tel.kv_bytes_actual_read.fetch_add(actual_bytes_acc, std::memory_order_relaxed);
-    st_tel.kv_bytes_dense_baseline.fetch_add(dense_bytes_acc, std::memory_order_relaxed);
-    st_tel.kv_bytes_saved.fetch_add(saved_bytes, std::memory_order_relaxed);
-    st_tel.last_block_size.store(cfg.Bk, std::memory_order_relaxed);
-    st_tel.last_top_k_blocks.store(cfg.eff_top_k, std::memory_order_relaxed);
-    st_tel.last_window_tokens.store(cfg.eff_win, std::memory_order_relaxed);
-    st_tel.last_effective_tc_mode.store(cfg.eff_tc, std::memory_order_relaxed);
-
 #if defined(__CUDACC__)
     int nb_pad = (cfg.num_blks + 15) & ~15;
     int Bk_pad = (cfg.Bk + 15) & ~15;
@@ -1382,13 +1366,16 @@ void nsa_block_sparse_attention_forward(
     float* d_v_cmp = cfg.mode_3br ? (d_cmp_buf + k_cmp_elems) : nullptr;
     size_t cmp_jobs = bkh_tot * (size_t)cfg.num_blks;
     cudaStream_t strm = crt_p20_stream(ws);
+    (void)cudaGetLastError();
     crt_p20_compress_blocks_kernel<<<(unsigned int)cmp_jobs, 128, 0, strm>>>(
         cmp_jobs, cfg, dnk, dpk, dk, dnv, dpv, dv, d_k_cmp, d_v_cmp
     );
+    if (cudaGetLastError() != cudaSuccess) return;
     crt_p20_nsa_prefill_tc_kernel<<<(unsigned int)jobs, 128, 0, strm>>>(
         jobs, cfg, dq, dnk, dpk, dk, dnv, dpv, dv, dgate, dbg,
         d_k_cmp, d_v_cmp, d_ws_all, ws_stride_f, d_ibuf_all, ibuf_stride_i, dy
     );
+    if (cudaGetLastError() != cudaSuccess) return;
 #else
     size_t k_cmp_elems = bkh_tot * (size_t)cfg.num_blks * (size_t)cfg.D_h_pad;
     size_t v_cmp_elems = cfg.mode_3br ? (bkh_tot * (size_t)cfg.num_blks * (size_t)cfg.D_v_pad) : 1U;
@@ -1622,6 +1609,21 @@ void nsa_block_sparse_attention_forward(
     crt_download_output(Y, dy);
     if (write_nk && dnk) crt_download_output(&nk_view, dnk);
     if (write_nv && dnv) crt_download_output(&nv_view, dnv);
+    st_tel.prefill_calls.fetch_add(1, std::memory_order_relaxed);
+    if (cfg.eff_tc == NSA_TC_MODE_FP16_TC) st_tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+    else if (cfg.eff_tc == NSA_TC_MODE_BF16_TC) st_tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+    else st_tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
+    st_tel.total_candidate_blocks.fetch_add(cand_blks_acc, std::memory_order_relaxed);
+    st_tel.selected_active_blocks.fetch_add(sel_blks_acc, std::memory_order_relaxed);
+    if (cand_blks_acc > sel_blks_acc) st_tel.skipped_kv_blocks.fetch_add(cand_blks_acc - sel_blks_acc, std::memory_order_relaxed);
+    if (cfg.eff_tc != NSA_TC_MODE_FP32) st_tel.mma_16x16x16_tiles.fetch_add(mma_tiles_acc, std::memory_order_relaxed);
+    st_tel.kv_bytes_actual_read.fetch_add(actual_bytes_acc, std::memory_order_relaxed);
+    st_tel.kv_bytes_dense_baseline.fetch_add(dense_bytes_acc, std::memory_order_relaxed);
+    st_tel.kv_bytes_saved.fetch_add(saved_bytes, std::memory_order_relaxed);
+    st_tel.last_block_size.store(cfg.Bk, std::memory_order_relaxed);
+    st_tel.last_top_k_blocks.store(cfg.eff_top_k, std::memory_order_relaxed);
+    st_tel.last_window_tokens.store(cfg.eff_win, std::memory_order_relaxed);
+    st_tel.last_effective_tc_mode.store(cfg.eff_tc, std::memory_order_relaxed);
 }
 
 void paged_nsa_block_sparse_attention_forward(
@@ -1762,22 +1764,6 @@ void paged_nsa_block_sparse_attention_forward(
     }
     uint64_t saved_bytes = (dense_bytes_acc > actual_bytes_acc) ? (dense_bytes_acc - actual_bytes_acc) : 0ULL;
 
-    st_tel.paged_decode_calls.fetch_add(1, std::memory_order_relaxed);
-    if (cfg.eff_tc == NSA_TC_MODE_FP16_TC) st_tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else if (cfg.eff_tc == NSA_TC_MODE_BF16_TC) st_tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else st_tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
-    st_tel.total_candidate_blocks.fetch_add(cand_blks_acc, std::memory_order_relaxed);
-    st_tel.selected_active_blocks.fetch_add(sel_blks_acc, std::memory_order_relaxed);
-    if (cand_blks_acc > sel_blks_acc) st_tel.skipped_kv_blocks.fetch_add(cand_blks_acc - sel_blks_acc, std::memory_order_relaxed);
-    if (cfg.eff_tc != NSA_TC_MODE_FP32) st_tel.mma_16x16x16_tiles.fetch_add(mma_tiles_acc, std::memory_order_relaxed);
-    st_tel.kv_bytes_actual_read.fetch_add(actual_bytes_acc, std::memory_order_relaxed);
-    st_tel.kv_bytes_dense_baseline.fetch_add(dense_bytes_acc, std::memory_order_relaxed);
-    st_tel.kv_bytes_saved.fetch_add(saved_bytes, std::memory_order_relaxed);
-    st_tel.last_block_size.store(cfg.Bk, std::memory_order_relaxed);
-    st_tel.last_top_k_blocks.store(cfg.eff_top_k, std::memory_order_relaxed);
-    st_tel.last_window_tokens.store(cfg.eff_win, std::memory_order_relaxed);
-    st_tel.last_effective_tc_mode.store(cfg.eff_tc, std::memory_order_relaxed);
-
 #if defined(__CUDACC__)
     size_t ws_stride_f = (size_t)cfg.max_rows_pad * ((size_t)cfg.D_h_pad + 3U * (size_t)cfg.D_v_pad + (size_t)cfg.max_blks_pad + (size_t)cfg.Bk_pad + 4U) +
                          (size_t)cfg.max_blks_pad * (1U + (size_t)cfg.D_h_pad + (size_t)cfg.D_v_pad) +
@@ -1786,10 +1772,12 @@ void paged_nsa_block_sparse_attention_forward(
     float* d_ws_all = (float*)crt_acquire_scratch(10, jobs * ws_stride_f * sizeof(float));
     int* d_ibuf_all = (int*)crt_acquire_scratch(11, jobs * ibuf_stride_i * sizeof(int));
     if (!d_ws_all || !d_ibuf_all) return;
+    (void)cudaGetLastError();
     crt_p20_paged_nsa_tc_kernel<<<(unsigned int)jobs, 128, 0, crt_p20_stream(ws)>>>(
         jobs, cfg, dq, dkc, dvc, dbt, dcl, dksum, dvsum, dgate, dbg,
         d_ws_all, ws_stride_f, d_ibuf_all, ibuf_stride_i, dy
     );
+    if (cudaGetLastError() != cudaSuccess) return;
 #else
     bool enable_mt = (jobs >= 2U && cand_blks_acc >= 32ULL);
     crt_p20_parallel_for(jobs, enable_mt, [&](size_t s, size_t e) {
@@ -2018,6 +2006,21 @@ void paged_nsa_block_sparse_attention_forward(
 #endif
 
     crt_download_output(Y, dy);
+    st_tel.paged_decode_calls.fetch_add(1, std::memory_order_relaxed);
+    if (cfg.eff_tc == NSA_TC_MODE_FP16_TC) st_tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+    else if (cfg.eff_tc == NSA_TC_MODE_BF16_TC) st_tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+    else st_tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
+    st_tel.total_candidate_blocks.fetch_add(cand_blks_acc, std::memory_order_relaxed);
+    st_tel.selected_active_blocks.fetch_add(sel_blks_acc, std::memory_order_relaxed);
+    if (cand_blks_acc > sel_blks_acc) st_tel.skipped_kv_blocks.fetch_add(cand_blks_acc - sel_blks_acc, std::memory_order_relaxed);
+    if (cfg.eff_tc != NSA_TC_MODE_FP32) st_tel.mma_16x16x16_tiles.fetch_add(mma_tiles_acc, std::memory_order_relaxed);
+    st_tel.kv_bytes_actual_read.fetch_add(actual_bytes_acc, std::memory_order_relaxed);
+    st_tel.kv_bytes_dense_baseline.fetch_add(dense_bytes_acc, std::memory_order_relaxed);
+    st_tel.kv_bytes_saved.fetch_add(saved_bytes, std::memory_order_relaxed);
+    st_tel.last_block_size.store(cfg.Bk, std::memory_order_relaxed);
+    st_tel.last_top_k_blocks.store(cfg.eff_top_k, std::memory_order_relaxed);
+    st_tel.last_window_tokens.store(cfg.eff_win, std::memory_order_relaxed);
+    st_tel.last_effective_tc_mode.store(cfg.eff_tc, std::memory_order_relaxed);
 }
 
 }

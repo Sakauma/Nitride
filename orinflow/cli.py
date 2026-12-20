@@ -53,9 +53,13 @@ def main(argv: list[str] | None = None) -> int:
     p_prf.add_argument("--qwen-vl-bundle", default=None)
     p_prf.add_argument("--dinov3-plan", default=None)
     p_prf.add_argument("--sam2-bundle", default=None)
+    p_prf.add_argument("--image-sample", default=None)
+    p_prf.add_argument("--video-sample", default=None)
     p_prf.add_argument("--vision-quant-mode", default="int4_awq_hadamard")
     p_prf.add_argument("--max-new-tokens", type=int, default=6)
     p_prf.add_argument("--uma-budget-mb", type=float, default=0.0)
+    p_prf.add_argument("--skip-lossless-check", action="store_true")
+    p_prf.add_argument("--require-orin-hardware", action="store_true")
     p_prf.add_argument("--chrome-trace", default=None)
     p_prf.add_argument("--json", action="store_true")
 
@@ -105,14 +109,19 @@ def main(argv: list[str] | None = None) -> int:
             qwen_vl_bundle_dir=args.qwen_vl_bundle,
             dinov3_plan_path=args.dinov3_plan,
             sam2_bundle_dir=args.sam2_bundle,
+            image_sample_path=args.image_sample,
+            video_sample_path=args.video_sample,
             device=args.device,
             orin_profile=args.orin_profile,
             uma_budget_bytes=budget_b,
             vision_quant_mode=args.vision_quant_mode,
             max_new_tokens=args.max_new_tokens,
+            verify_lossless=not args.skip_lossless_check,
             chrome_trace_path=args.chrome_trace,
         )
         print(json.dumps(rep, indent=None if args.json else 2))
+        if args.require_orin_hardware:
+            return 0 if rep["acceptance"]["orin_hardware_passed"] else 1
         return 0 if rep["acceptance"]["all_passed"] else 1
     return 1
 

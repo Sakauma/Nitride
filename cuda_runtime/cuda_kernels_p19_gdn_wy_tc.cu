@@ -828,29 +828,25 @@ void gated_deltanet_chunk_wy_forward(
     int eff_chunk = 64;
     int eff_mode = crt_p19_resolve_mode_and_chunk(tc_mode, chunk_size, cfg.T, (int)qkv->dtype, eff_chunk);
     CrtGdnWyPolicyAndStats& tel = crt_gdn_wy_telemetry();
-    tel.total_calls.fetch_add(1, std::memory_order_relaxed);
-    tel.total_tokens.fetch_add((uint64_t)cfg.B * (uint64_t)cfg.T, std::memory_order_relaxed);
-    tel.last_effective_tc_mode.store(eff_mode, std::memory_order_relaxed);
-
     if (eff_mode == GDN_TC_MODE_SCALAR_SEQ) {
-        tel.scalar_seq_calls.fetch_add(1, std::memory_order_relaxed);
-        tel.last_chunk_size.store(1, std::memory_order_relaxed);
-        crt_gated_deltanet_scalar_seq_forward(
+        if (!crt_gated_deltanet_scalar_seq_forward(
             qkv, z, b_gate, a_gate, conv_weight, conv_bias, A_log, dt_bias, norm_weight,
             past_conv_state, past_ssm_state, output, present_conv_state, present_ssm_state,
             num_k_heads, num_v_heads, head_k_dim, head_v_dim, conv_kernel, rms_eps
-        );
+        )) {
+            return;
+        }
+        tel.total_calls.fetch_add(1, std::memory_order_relaxed);
+        tel.total_tokens.fetch_add((uint64_t)cfg.B * (uint64_t)cfg.T, std::memory_order_relaxed);
+        tel.last_effective_tc_mode.store(eff_mode, std::memory_order_relaxed);
+        tel.scalar_seq_calls.fetch_add(1, std::memory_order_relaxed);
+        tel.last_chunk_size.store(1, std::memory_order_relaxed);
         return;
     }
 
     cfg.C = eff_chunk;
     cfg.num_chunks = (cfg.T + cfg.C - 1) / cfg.C;
     cfg.eff_mode = eff_mode;
-    tel.last_chunk_size.store(cfg.C, std::memory_order_relaxed);
-    if (eff_mode == GDN_TC_MODE_WY_FP16_TC) tel.wy_fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else if (eff_mode == GDN_TC_MODE_WY_BF16_TC) tel.wy_bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else tel.wy_fp32_calls.fetch_add(1, std::memory_order_relaxed);
-
     uint64_t bhv_u = (uint64_t)cfg.B * (uint64_t)cfg.hv_cnt;
     uint64_t chunks_u = bhv_u * (uint64_t)cfg.num_chunks;
     uint64_t tc_u = (uint64_t)(cfg.C >> 4);
@@ -858,15 +854,9 @@ void gated_deltanet_chunk_wy_forward(
     uint64_t tv_u = (uint64_t)(cfg.Dv >> 4);
     uint64_t tiles_per_chunk = tc_u * (3ULL * tc_u * tk_u + 2ULL * tc_u * tv_u + 3ULL * tk_u * tv_u);
     uint64_t ut_per_chunk = (tc_u * (tc_u + 1ULL)) / 2ULL;
-    tel.total_chunks.fetch_add(chunks_u, std::memory_order_relaxed);
-    tel.mma_16x16x16_tiles.fetch_add(chunks_u * tiles_per_chunk, std::memory_order_relaxed);
-    tel.block_ut16_inversions.fetch_add(chunks_u * ut_per_chunk, std::memory_order_relaxed);
     uint64_t state_bytes_one = bhv_u * (uint64_t)cfg.dk * (uint64_t)cfg.dv * 4ULL;
     uint64_t scalar_sweeps = 4ULL * (uint64_t)cfg.T;
     uint64_t wy_sweeps = 2ULL * (uint64_t)cfg.num_chunks;
-    if (scalar_sweeps > wy_sweeps) {
-        tel.state_io_bytes_saved.fetch_add((scalar_sweeps - wy_sweeps) * state_bytes_one, std::memory_order_relaxed);
-    }
 
     cfg.st_len = (cfg.K > 1) ? (cfg.K - 1) : 0;
     cfg.has_cb = (conv_bias && conv_bias->data && (int)conv_bias->size >= cfg.C_qkv) ? 1 : 0;
@@ -956,19 +946,24 @@ void gated_deltanet_chunk_wy_forward(
     if (!dQc || !dKc || !dKbg || !dVb || !dL_all || !dT_all || !dscan_ws) return;
 
     cudaStream_t st = crt_p19_stream(ws);
+    (void)cudaGetLastError();
     int c_blocks = (int)((total_bc + 255U) / 256U);
     crt_p19_conv_kernel<<<c_blocks, 256, 0, st>>>(total_bc, cfg, dqkv, dcw, dcb, dpconv, dconv_act, dnconv);
+    if (cudaGetLastError() != cudaSuccess) return;
     crt_p19_l2norm_qk_kernel<<<(int)total_bthk, 128, 0, st>>>(total_bthk, cfg, dconv_act, dq_hat, dk_hat);
+    if (cudaGetLastError() != cudaSuccess) return;
 
     dim3 wy_grid((unsigned int)cfg.num_chunks, (unsigned int)bhv_tot, 1U);
     crt_p19_wy_factors_tc_kernel<<<wy_grid, 128, 0, st>>>(
         cfg, dconv_act, dq_hat, dk_hat, dbg, dag, dalog, ddtb,
         dg_cum, dQc, dKc, dKbg, dVb, dL_all, dT_all, dA_intra, dU_all, dW_all
     );
+    if (cudaGetLastError() != cudaSuccess) return;
     crt_p19_wy_state_scan_tc_kernel<<<(unsigned int)bhv_tot, 128, 0, st>>>(
         cfg, dq_hat, dk_hat, dg_cum, dA_intra, dU_all, dW_all,
         dz, dnw, dpssm, dwork_ssm, dscan_ws, dout, dnssm
     );
+    if (cudaGetLastError() != cudaSuccess) return;
 #else
     bool enable_mt = (cfg.T >= 64) && (chunks_tot >= 4);
     crt_p19_parallel_for(total_bc, enable_mt && (total_bc * (size_t)cfg.T >= 16384U), [&](size_t s, size_t e) {
@@ -1203,6 +1198,19 @@ void gated_deltanet_chunk_wy_forward(
         crt_download_output(present_ssm_state, dnssm);
     } else if (cfg.has_nssm && dnssm && ws.resident_dev_ptrs.find(dnssm) == ws.resident_dev_ptrs.end()) {
         crt_download_output(present_ssm_state, dnssm);
+    }
+    tel.total_calls.fetch_add(1, std::memory_order_relaxed);
+    tel.total_tokens.fetch_add((uint64_t)cfg.B * (uint64_t)cfg.T, std::memory_order_relaxed);
+    tel.last_effective_tc_mode.store(eff_mode, std::memory_order_relaxed);
+    tel.last_chunk_size.store(cfg.C, std::memory_order_relaxed);
+    if (eff_mode == GDN_TC_MODE_WY_FP16_TC) tel.wy_fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+    else if (eff_mode == GDN_TC_MODE_WY_BF16_TC) tel.wy_bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+    else tel.wy_fp32_calls.fetch_add(1, std::memory_order_relaxed);
+    tel.total_chunks.fetch_add(chunks_u, std::memory_order_relaxed);
+    tel.mma_16x16x16_tiles.fetch_add(chunks_u * tiles_per_chunk, std::memory_order_relaxed);
+    tel.block_ut16_inversions.fetch_add(chunks_u * ut_per_chunk, std::memory_order_relaxed);
+    if (scalar_sweeps > wy_sweeps) {
+        tel.state_io_bytes_saved.fetch_add((scalar_sweeps - wy_sweeps) * state_bytes_one, std::memory_order_relaxed);
     }
 }
 

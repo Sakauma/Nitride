@@ -113,18 +113,24 @@ extern "C" void vision_patch_embed_forward(const Tensor* image, const Tensor* pa
     if (!dimg || !dw || !dy) return;
 
     size_t total = (size_t)B * (size_t)npatches;
+    int record_patch_tel = 0;
+    int patch_eff_tc = VISION_TC_MODE_FP16_TC;
+    uint64_t patch_tiles = 0, patch_act_wb = 0, patch_fp32_wb = 0;
     if (!cfg.norm_ln && crt_p23_patch_tc_enabled(cfg.dt_w)) {
         int eff_tc = crt_p23_resolve_tc_mode(VISION_TC_MODE_AUTO, cfg.dt_w);
         if (eff_tc == VISION_TC_MODE_FP32) eff_tc = VISION_TC_MODE_FP16_TC;
         int M_p = B * npatches;
         int M_pad = ((M_p + 15) / 16) * 16, K_pad = ((pdim + 15) / 16) * 16, D_pad = ((D + 15) / 16) * 16;
-        uint64_t tiles = (uint64_t)(M_pad / 16) * (uint64_t)(D_pad / 16) * (uint64_t)(K_pad / 16);
-        uint64_t act_wb = (uint64_t)D * (uint64_t)pdim * (uint64_t)crt_dtype_bytes((DataType)cfg.dt_w);
-        uint64_t fp32_wb = (uint64_t)D * (uint64_t)pdim * 4ULL;
-        crt_p23_record_patch_tc_telemetry(eff_tc, tiles, act_wb, fp32_wb);
+        patch_eff_tc = eff_tc;
+        patch_tiles = (uint64_t)(M_pad / 16) * (uint64_t)(D_pad / 16) * (uint64_t)(K_pad / 16);
+        patch_act_wb = (uint64_t)D * (uint64_t)pdim * (uint64_t)crt_dtype_bytes((DataType)cfg.dt_w);
+        patch_fp32_wb = (uint64_t)D * (uint64_t)pdim * 4ULL;
+        record_patch_tel = 1;
 #if defined(__CUDACC__)
         cudaStream_t st = crt_vlm_stream(ws);
+        (void)cudaGetLastError();
         crt_patch_kernel<<<(unsigned int)((total + 127) / 128), 128, 0, st>>>(total, cfg, dimg, dw, db, dp, dy);
+        if (cudaGetLastError() != cudaSuccess) return;
 #else
         std::vector<float> pmat((size_t)M_p * (size_t)pdim);
         std::vector<float> omat((size_t)M_p * (size_t)D);
@@ -164,6 +170,9 @@ extern "C" void vision_patch_embed_forward(const Tensor* image, const Tensor* pa
 #endif
     }
     crt_download_output(out, dy);
+    if (record_patch_tel) {
+        crt_p23_record_patch_tc_telemetry(patch_eff_tc, patch_tiles, patch_act_wb, patch_fp32_wb);
+    }
 }
 
 struct CrtMropeCfg {

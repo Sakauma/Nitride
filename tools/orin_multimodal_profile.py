@@ -45,9 +45,32 @@ def _format_table(rep: dict) -> str:
             f"  - [{op['opcode']:>2d}] {op['name']:<22s} calls={op['calls']:<5d} "
             f"total={op['total_ms']:>8.3f} ms ({op['share_pct']:>5.1f}%) avg={op['avg_us']:>8.2f} us"
         )
-    lines.append(f"Acceptance Gates ({'PASS' if acc['all_passed'] else 'FAIL'}):")
-    for gname, gok in acc["gates"].items():
-        lines.append(f"  - {gname:<40s}: {'PASS' if gok else 'FAIL'}")
+    status_labels = {
+        "pass": "PASS",
+        "fail": "FAIL",
+        "not_applicable": "N/A",
+        "not_tested": "NOT_TESTED",
+    }
+    prov = rep.get("workload_provenance") or {}
+    if prov:
+        lines.append(
+            f"Workload Provenance | Weights: {prov.get('weight_source', 'unknown')} | "
+            f"Samples: {prov.get('sample_source', 'unknown')}"
+        )
+    smoke_ok = bool(acc.get("functional_smoke_passed", acc.get("all_passed", False)))
+    hw_ok = bool(acc.get("orin_hardware_passed", False))
+    lines.append(
+        f"Acceptance Gates | Functional Smoke: {'PASS' if smoke_ok else 'FAIL'} | "
+        f"Orin Hardware: {'PASS' if hw_ok else 'FAIL'}"
+    )
+    gate_statuses = acc.get("gate_statuses")
+    if isinstance(gate_statuses, dict):
+        for gname, gstat in gate_statuses.items():
+            label = status_labels.get(str(gstat), "FAIL")
+            lines.append(f"  - {gname:<40s}: {label}")
+    else:
+        for gname, gok in acc["gates"].items():
+            lines.append(f"  - {gname:<40s}: {'PASS' if (gok is True) else 'FAIL'}")
     return "\n".join(lines)
 
 
@@ -59,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qwen-vl-bundle", default=None)
     parser.add_argument("--dinov3-plan", default=None)
     parser.add_argument("--sam2-bundle", default=None)
+    parser.add_argument("--image-sample", default=None)
+    parser.add_argument("--video-sample", default=None)
     parser.add_argument("--vision-quant-mode", default="int4_awq_hadamard")
     parser.add_argument("--visual-keep-ratio", type=float, default=0.5)
     parser.add_argument("--max-new-tokens", type=int, default=6)
@@ -70,7 +95,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chrome-trace", default=None)
     parser.add_argument("--json", default=None)
     parser.add_argument("--require-pass", action="store_true")
+    parser.add_argument("--require-orin-hardware", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.probe_only and (args.require_pass or args.require_orin_hardware):
+        parser.error("--probe-only cannot be combined with --require-pass or --require-orin-hardware")
 
     if args.cuda_lib:
         of.load_cuda_backend(args.cuda_lib, force_reload=True)
@@ -89,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         qwen_vl_bundle_dir=args.qwen_vl_bundle,
         dinov3_plan_path=args.dinov3_plan,
         sam2_bundle_dir=args.sam2_bundle,
+        image_sample_path=args.image_sample,
+        video_sample_path=args.video_sample,
         device=args.device,
         orin_profile=args.orin_profile,
         uma_budget_bytes=budget_b,
@@ -105,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")
     print(_format_table(rep))
+    if args.require_orin_hardware and not rep["acceptance"]["orin_hardware_passed"]:
+        return 1
     if args.require_pass and not rep["acceptance"]["all_passed"]:
         return 1
     return 0

@@ -266,7 +266,7 @@ CRT_GLOBAL static void crt_gdn_recurrence_kernel(
 
 extern "C" {
 
-void crt_gated_deltanet_scalar_seq_forward(
+int crt_gated_deltanet_scalar_seq_forward(
     const Tensor* qkv, const Tensor* z,
     const Tensor* b_gate, const Tensor* a_gate,
     const Tensor* conv_weight, const Tensor* conv_bias,
@@ -278,10 +278,10 @@ void crt_gated_deltanet_scalar_seq_forward(
     int head_k_dim, int head_v_dim,
     int conv_kernel, float rms_eps
 ) {
-    if (!qkv || !z || !b_gate || !a_gate || !conv_weight || !A_log || !norm_weight || !output) return;
-    if (!qkv->data || !z->data || !b_gate->data || !a_gate->data || !conv_weight->data || !A_log->data || !norm_weight->data || !output->data) return;
-    if (qkv->ndim != 3 || z->ndim != 3 || b_gate->ndim != 3 || a_gate->ndim != 3) return;
-    if (num_k_heads <= 0 || num_v_heads <= 0 || (num_v_heads % num_k_heads) != 0 || head_k_dim <= 0 || head_v_dim <= 0) return;
+    if (!qkv || !z || !b_gate || !a_gate || !conv_weight || !A_log || !norm_weight || !output) return 0;
+    if (!qkv->data || !z->data || !b_gate->data || !a_gate->data || !conv_weight->data || !A_log->data || !norm_weight->data || !output->data) return 0;
+    if (qkv->ndim != 3 || z->ndim != 3 || b_gate->ndim != 3 || a_gate->ndim != 3) return 0;
+    if (num_k_heads <= 0 || num_v_heads <= 0 || (num_v_heads % num_k_heads) != 0 || head_k_dim <= 0 || head_v_dim <= 0) return 0;
 
     CrtGdnCfg cfg{};
     cfg.B = qkv->shape[0];
@@ -293,14 +293,14 @@ void crt_gated_deltanet_scalar_seq_forward(
     cfg.dv = head_v_dim;
     cfg.q_dim = num_k_heads * head_k_dim;
     cfg.v_dim = num_v_heads * head_v_dim;
-    if (cfg.B <= 0 || cfg.T <= 0 || cfg.C_qkv != (2 * cfg.q_dim + cfg.v_dim)) return;
-    if (z->shape[0] != cfg.B || z->shape[1] != cfg.T || z->shape[2] != cfg.v_dim) return;
-    if (b_gate->shape[0] != cfg.B || b_gate->shape[1] != cfg.T || b_gate->shape[2] != cfg.hv_cnt) return;
-    if (a_gate->shape[0] != cfg.B || a_gate->shape[1] != cfg.T || a_gate->shape[2] != cfg.hv_cnt) return;
-    if ((int)A_log->size < cfg.hv_cnt || (int)norm_weight->size < cfg.dv) return;
+    if (cfg.B <= 0 || cfg.T <= 0 || cfg.C_qkv != (2 * cfg.q_dim + cfg.v_dim)) return 0;
+    if (z->shape[0] != cfg.B || z->shape[1] != cfg.T || z->shape[2] != cfg.v_dim) return 0;
+    if (b_gate->shape[0] != cfg.B || b_gate->shape[1] != cfg.T || b_gate->shape[2] != cfg.hv_cnt) return 0;
+    if (a_gate->shape[0] != cfg.B || a_gate->shape[1] != cfg.T || a_gate->shape[2] != cfg.hv_cnt) return 0;
+    if ((int)A_log->size < cfg.hv_cnt || (int)norm_weight->size < cfg.dv) return 0;
 
     cfg.K = conv_kernel > 0 ? conv_kernel : (conv_weight->ndim >= 1 ? conv_weight->shape[conv_weight->ndim - 1] : 0);
-    if (cfg.K <= 0 || (int)conv_weight->size < cfg.C_qkv * cfg.K) return;
+    if (cfg.K <= 0 || (int)conv_weight->size < cfg.C_qkv * cfg.K) return 0;
     cfg.st_len = (cfg.K > 1) ? (cfg.K - 1) : 0;
     cfg.has_cb = (conv_bias && conv_bias->data && (int)conv_bias->size >= cfg.C_qkv) ? 1 : 0;
     cfg.has_dtb = (dt_bias && dt_bias->data && (int)dt_bias->size >= cfg.hv_cnt) ? 1 : 0;
@@ -361,14 +361,16 @@ void crt_gated_deltanet_scalar_seq_forward(
     double* dconv_act = (double*)crt_acquire_scratch(14, conv_act_bytes > 64U ? conv_act_bytes : 64U);
     size_t work_ssm_bytes = ssm_tot_elems * sizeof(double);
     double* dwork_ssm = (double*)crt_acquire_scratch(15, work_ssm_bytes > 64U ? work_ssm_bytes : 64U);
-    if (!dqkv || !dz || !dbg || !dag || !dcw || !dalog || !dnw || !dout || !dconv_act || !dwork_ssm) return;
+    if (!dqkv || !dz || !dbg || !dag || !dcw || !dalog || !dnw || !dout || !dconv_act || !dwork_ssm) return 0;
 
     size_t total_bc = (size_t)cfg.B * (size_t)cfg.C_qkv;
 #if defined(__CUDACC__)
     cudaStream_t st = crt_p18_stream(ws);
+    (void)cudaGetLastError();
     int c_threads = 256;
     int c_blocks = (int)((total_bc + (size_t)c_threads - 1) / (size_t)c_threads);
     crt_gdn_conv_kernel<<<c_blocks, c_threads, 0, st>>>(total_bc, cfg, dqkv, dcw, dcb, dpconv, dconv_act, dnconv);
+    if (cudaGetLastError() != cudaSuccess) return 0;
 
     int r_threads = 128;
     if (cfg.dv <= 32) r_threads = 32;
@@ -378,6 +380,7 @@ void crt_gated_deltanet_scalar_seq_forward(
     crt_gdn_recurrence_kernel<<<r_blocks, r_threads, 0, st>>>(
         cfg, dconv_act, dz, dbg, dag, dalog, ddtb, dnw, dpssm, dwork_ssm, dout, dnssm
     );
+    if (cudaGetLastError() != cudaSuccess) return 0;
 #else
     for (size_t bc = 0; bc < total_bc; ++bc) {
         crt_eval_gdn_conv_bc(bc, cfg, dqkv, dcw, dcb, dpconv, dconv_act, dnconv);
@@ -463,6 +466,7 @@ void crt_gated_deltanet_scalar_seq_forward(
     } else if (cfg.has_nssm && dnssm && ws.resident_dev_ptrs.find(dnssm) == ws.resident_dev_ptrs.end()) {
         crt_download_output(present_ssm_state, dnssm);
     }
+    return 1;
 }
 
 

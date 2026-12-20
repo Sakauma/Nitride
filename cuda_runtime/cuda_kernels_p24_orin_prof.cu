@@ -92,13 +92,15 @@ void crt_p24_probe_tegra(int* is_orin, int* l4t_maj, int* l4t_rev10, int* gpu_mh
         fclose(dt);
         for (size_t i = 0; i < nr; ++i) if (buf[i] == '\0') buf[i] = ' ';
         buf[nr] = '\0';
-        if (strstr(buf, "tegra234") || strstr(buf, "orin") || strstr(buf, "tegra")) *is_orin = 1;
+        if (strstr(buf, "tegra234") &&
+            (strstr(buf, "p3701-") || strstr(buf, "p3737-") || strstr(buf, "p3767-") || strstr(buf, "p3768-"))) {
+            *is_orin = 1;
+        }
     }
     FILE* rel = crt_p24_open_path("/etc/nv_tegra_release", 0);
     if (rel) {
         char line[256];
         if (fgets(line, sizeof(line), rel)) {
-            *is_orin = 1;
             const char* rp = strchr(line, 'R');
             if (rp && isdigit((unsigned char)rp[1])) *l4t_maj = atoi(rp + 1);
             const char* vp = strstr(line, "REVISION:");

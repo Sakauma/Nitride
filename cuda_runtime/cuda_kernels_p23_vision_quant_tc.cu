@@ -187,15 +187,12 @@ int crt_p23_resolve_tc_mode(int req_tc, int weight_dt) {
 }
 
 void crt_p23_record_patch_tc_telemetry(int eff_tc, uint64_t mma_tiles, uint64_t act_w_bytes, uint64_t fp32_w_bytes) {
+    (void)eff_tc;
     auto& tel = crt_vtc_tel();
     tel.patch_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    if (eff_tc == VISION_TC_MODE_FP16_TC) tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else if (eff_tc == VISION_TC_MODE_BF16_TC) tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-    else tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
     tel.mma_16x16x16_tiles.fetch_add(mma_tiles, std::memory_order_relaxed);
     tel.weight_bytes_actual_read.fetch_add(act_w_bytes, std::memory_order_relaxed);
     tel.weight_bytes_fp32_baseline.fetch_add(fp32_w_bytes, std::memory_order_relaxed);
-    tel.last_effective_tc_mode.store(eff_tc, std::memory_order_relaxed);
 }
 
 int crt_p23_patch_tc_enabled(int weight_dt) {
@@ -736,25 +733,6 @@ void vision_linear_tc_forward(
         : ((uint64_t)N * (uint64_t)K * (uint64_t)crt_dtype_bytes(W_or_q4->dtype));
     if (has_pre) act_w_bytes += (uint64_t)K * (uint64_t)crt_dtype_bytes(pre_scale->dtype);
 
-    {
-        auto& tel = crt_vtc_tel();
-        tel.linear_tc_calls.fetch_add(1, std::memory_order_relaxed);
-        if (eff_tc == VISION_TC_MODE_FP16_TC) tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-        else if (eff_tc == VISION_TC_MODE_BF16_TC) tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
-        else tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
-        if (is_int4) tel.int4_linear_calls.fetch_add(1, std::memory_order_relaxed);
-        if (has_pre) tel.awq_scaled_calls.fetch_add(1, std::memory_order_relaxed);
-        if (eff_had > 1) tel.hadamard_rotated_rows.fetch_add((uint64_t)M, std::memory_order_relaxed);
-        if (act_mode != VISION_ACT_NONE) tel.fused_activation_calls.fetch_add(1, std::memory_order_relaxed);
-        tel.mma_16x16x16_tiles.fetch_add(mma_tiles, std::memory_order_relaxed);
-        tel.weight_bytes_actual_read.fetch_add(act_w_bytes, std::memory_order_relaxed);
-        tel.weight_bytes_fp32_baseline.fetch_add(fp32_w_bytes, std::memory_order_relaxed);
-        tel.last_group_size.store(is_int4 ? eff_gs : 0, std::memory_order_relaxed);
-        tel.last_hadamard_block.store(eff_had, std::memory_order_relaxed);
-        tel.last_act_mode.store(act_mode, std::memory_order_relaxed);
-        tel.last_effective_tc_mode.store(eff_tc, std::memory_order_relaxed);
-    }
-
     CrtWorkspace& ws = crt_workspace();
     std::lock_guard<std::mutex> lock(ws.mtx);
     const void* dx = crt_upload_input(0, X);
@@ -767,6 +745,7 @@ void vision_linear_tc_forward(
 
 #if defined(__CUDACC__)
     cudaStream_t st = crt_p23_stream(ws);
+    (void)cudaGetLastError();
     if (eff_tc == VISION_TC_MODE_FP16_TC) {
         void* dx_pad = crt_acquire_scratch(6, (size_t)M_pad * (size_t)K_pad * sizeof(__half));
         if (!dx_pad) return;
@@ -775,6 +754,7 @@ void vision_linear_tc_forward(
             dx, (int)X->dtype, dpre, has_pre ? (int)pre_scale->dtype : DTYPE_FLOAT32, has_pre,
             (__half*)dx_pad, (int)M, K, M_pad, K_pad, eff_had
         );
+        if (cudaGetLastError() != cudaSuccess) return;
         dim3 grid((unsigned)(N_pad / 32), (unsigned)(M_pad / 32), 1);
         if (is_int4) {
             crt_p23_vision_w4_wmma_tc_kernel<__half, false><<<grid, 128, 0, st>>>(
@@ -797,6 +777,7 @@ void vision_linear_tc_forward(
             dx, (int)X->dtype, dpre, has_pre ? (int)pre_scale->dtype : DTYPE_FLOAT32, has_pre,
             (__nv_bfloat16*)dx_pad, (int)M, K, M_pad, K_pad, eff_had
         );
+        if (cudaGetLastError() != cudaSuccess) return;
         dim3 grid((unsigned)(N_pad / 32), (unsigned)(M_pad / 32), 1);
         if (is_int4) {
             crt_p23_vision_w4_wmma_tc_kernel<__nv_bfloat16, true><<<grid, 128, 0, st>>>(
@@ -831,7 +812,7 @@ void vision_linear_tc_forward(
             }
             if (eff_had > 1) crt_p23_fwht_f32(xr, K, eff_had);
         }
-        crt_raw_h2d(dx_prep, hxp.data(), hxp.size() * sizeof(float));
+        if (!crt_raw_h2d(dx_prep, hxp.data(), hxp.size() * sizeof(float))) return;
         dim3 grid((unsigned)((N + 127) / 128), (unsigned)M, 1);
         crt_p23_vision_fp32_kernel<<<grid, 128, 0, st>>>(
             (const float*)dx_prep, dw, (int)W_or_q4->dtype, is_int4,
@@ -840,6 +821,7 @@ void vision_linear_tc_forward(
             dy, (int)Y->dtype, (int)M, K, N, act_mode
         );
     }
+    if (cudaGetLastError() != cudaSuccess) return;
 #else
     std::vector<float> pre_f((size_t)K, 1.0f);
     if (has_pre) {
@@ -942,6 +924,24 @@ void vision_linear_tc_forward(
     );
 #endif
     crt_download_output(Y, dy);
+    {
+        auto& tel = crt_vtc_tel();
+        tel.linear_tc_calls.fetch_add(1, std::memory_order_relaxed);
+        if (eff_tc == VISION_TC_MODE_FP16_TC) tel.fp16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+        else if (eff_tc == VISION_TC_MODE_BF16_TC) tel.bf16_tc_calls.fetch_add(1, std::memory_order_relaxed);
+        else tel.fp32_calls.fetch_add(1, std::memory_order_relaxed);
+        if (is_int4) tel.int4_linear_calls.fetch_add(1, std::memory_order_relaxed);
+        if (has_pre) tel.awq_scaled_calls.fetch_add(1, std::memory_order_relaxed);
+        if (eff_had > 1) tel.hadamard_rotated_rows.fetch_add((uint64_t)M, std::memory_order_relaxed);
+        if (act_mode != VISION_ACT_NONE) tel.fused_activation_calls.fetch_add(1, std::memory_order_relaxed);
+        tel.mma_16x16x16_tiles.fetch_add(mma_tiles, std::memory_order_relaxed);
+        tel.weight_bytes_actual_read.fetch_add(act_w_bytes, std::memory_order_relaxed);
+        tel.weight_bytes_fp32_baseline.fetch_add(fp32_w_bytes, std::memory_order_relaxed);
+        tel.last_group_size.store(is_int4 ? eff_gs : 0, std::memory_order_relaxed);
+        tel.last_hadamard_block.store(eff_had, std::memory_order_relaxed);
+        tel.last_act_mode.store(act_mode, std::memory_order_relaxed);
+        tel.last_effective_tc_mode.store(eff_tc, std::memory_order_relaxed);
+    }
 }
 
 void cuda_vision_tc_reset_stats(void) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -190,6 +191,7 @@ def sample_uma_watermark(device: str = "auto", uma_budget_bytes: int = 0) -> dic
     wm["pressure"] = p_name
     wm["uma_budget_bytes"] = int(uma_budget_bytes)
     wm["budget_utilization"] = util
+    wm["sysfs_override_active"] = bool(os.environ.get("ORINFLOW_SYSFS_ROOT", "").strip())
     return wm
 
 
@@ -249,17 +251,74 @@ def collect_operator_hotspots(device: str = "auto", top_k: int | None = None) ->
     return entries
 
 
+_ORIN_SKU_SPECS = (
+    (("p3701-0005", "p3701-0008"), "agx_orin_64gb", 45.0, None),
+    (("p3701-0000", "p3701-0004"), "agx_orin_32gb", 24.0, 45.0),
+    (("p3767-0000",), "orin_nx_16gb", 12.0, 24.0),
+    (("p3767-0003", "p3767-0005"), "orin_nano_8gb", 6.0, 12.0),
+)
+
+
+def _read_device_tree_identity() -> tuple[list[str], str]:
+    root_override = os.environ.get("ORINFLOW_SYSFS_ROOT", "").strip()
+    base = Path(root_override) if root_override else Path("/")
+    compat_tokens: list[str] = []
+    model_str = ""
+    compat_p = base / "proc/device-tree/compatible"
+    if compat_p.is_file():
+        try:
+            raw = compat_p.read_bytes()
+            compat_tokens = [tok.decode("utf-8", errors="ignore").strip() for tok in raw.split(b"\x00") if tok.strip()]
+        except OSError:
+            compat_tokens = []
+    model_p = base / "proc/device-tree/model"
+    if model_p.is_file():
+        try:
+            model_str = model_p.read_bytes().replace(b"\x00", b"").decode("utf-8", errors="ignore").strip()
+        except OSError:
+            model_str = ""
+    return compat_tokens, model_str
+
+
+def _infer_verified_orin_profile(
+    *,
+    sysfs_override_active: bool,
+    is_aarch64: bool,
+    dt_compatible: list[str],
+    dt_model: str,
+    sys_mem_total_bytes: int,
+) -> str:
+    if sysfs_override_active or not is_aarch64 or int(sys_mem_total_bytes) <= 0:
+        return "unknown"
+    joined = " ".join(dt_compatible).lower()
+    if "tegra234" not in joined:
+        return "unknown"
+    if not dt_model or "orin" not in dt_model.lower():
+        return "unknown"
+    tot_gb = float(sys_mem_total_bytes) / float(1024 ** 3)
+    for sku_tokens, profile_name, min_gb, max_gb in _ORIN_SKU_SPECS:
+        if any(tok in joined for tok in sku_tokens):
+            if tot_gb >= min_gb and (max_gb is None or tot_gb < max_gb):
+                return profile_name
+            return "unknown"
+    return "unknown"
+
+
 def probe_jetpack6_environment(device: str = "auto") -> dict:
     wm = sample_uma_watermark(device=device)
+    sysfs_override_active = bool(wm.get("sysfs_override_active", False))
     mach = platform.machine().lower()
-    tot_gb = float(wm["sys_mem_total_bytes"]) / float(1024 ** 3)
-    inferred_profile = "orin_nano_8gb"
-    if tot_gb >= 45.0:
-        inferred_profile = "agx_orin_64gb"
-    elif tot_gb >= 24.0:
-        inferred_profile = "agx_orin_32gb"
-    elif tot_gb >= 12.0:
-        inferred_profile = "orin_nx_16gb"
+    is_aarch64 = mach in {"aarch64", "arm64"}
+    dt_compatible, dt_model = _read_device_tree_identity()
+    inferred_profile = _infer_verified_orin_profile(
+        sysfs_override_active=sysfs_override_active,
+        is_aarch64=is_aarch64,
+        dt_compatible=dt_compatible,
+        dt_model=dt_model,
+        sys_mem_total_bytes=int(wm["sys_mem_total_bytes"]),
+    )
+    orin_spec = ORIN_HARDWARE_PROFILES.get(inferred_profile)
+    verified_orin_hw = orin_spec is not None
 
     trt_inc = None
     sysroot = os.environ.get("ORINFLOW_SYSROOT", "")
@@ -278,15 +337,19 @@ def probe_jetpack6_environment(device: str = "auto") -> dict:
         "version": "1.0.0",
         "abi_version": 13,
         "host_machine": mach,
-        "is_aarch64": mach in {"aarch64", "arm64"},
-        "is_tegra_orin": wm["is_tegra_orin"],
+        "is_aarch64": is_aarch64,
+        "sysfs_override_active": sysfs_override_active,
+        "device_tree_compatible": dt_compatible,
+        "device_tree_model": dt_model,
+        "is_tegra_orin": bool(wm["is_tegra_orin"]) and not sysfs_override_active,
+        "verified_orin_hardware": verified_orin_hw,
         "is_jetpack6_l4t_r36": wm["l4t_major"] == 36,
         "l4t_release": wm["l4t_release"],
         "inferred_orin_profile": inferred_profile,
-        "orin_spec": ORIN_HARDWARE_PROFILES[inferred_profile],
+        "orin_spec": orin_spec,
         "cuda_backend_available": cuda_is_available(),
         "cuda_backend_simulated": cuda_is_simulated(),
-        "cuda_integrated_uma": cuda_is_integrated_uma() or wm["is_integrated_uma"],
+        "cuda_integrated_uma": cuda_is_integrated_uma() or (bool(wm["is_integrated_uma"]) and not sysfs_override_active),
         "nvcc_path": shutil.which("nvcc"),
         "cross_gcc_path": shutil.which("aarch64-linux-gnu-gcc"),
         "tensorrt_include_dir": trt_inc,
@@ -491,35 +554,200 @@ def export_perfetto_trace_json(
     return dst
 
 
+FUNCTIONAL_SMOKE_GATES = (
+    "uma_budget_respected",
+    "vision_hibernated_zero_decode_bytes",
+    "lossless_mtp_speculative_parity",
+    "exclusive_hotswap_residency_bounded",
+    "operator_profiler_captured",
+)
+
+ORIN_HARDWARE_GATES = (
+    "tensor_core_telemetries_active",
+    "orin_platform_verified",
+    "real_workload_evidence",
+)
+
+
 def evaluate_orin_acceptance_gates(report: dict) -> dict:
+    """Evaluate functional smoke vs strict Orin hardware acceptance (Option 14-1).
+
+    Public contract:
+      - `gate_statuses`: 4-state per-gate status (`pass`/`fail`/`not_applicable`/`not_tested`).
+      - `gates`: strict `bool` mirror (`gate_statuses[k] == "pass"`).
+      - `all_passed == functional_smoke_passed` (NOT `all(gates.values())`).
+      - `orin_hardware_passed`: requires ALL functional gates AND ALL hardware gates == `"pass"`.
+    """
     uma_peak = report["uma_summary"]["peak"]
     budget_b = int(report["uma_summary"]["uma_budget_bytes"])
     total_fp = int(report["uma_summary"]["sum_all_workloads_footprint_bytes"])
     peak_act = int(uma_peak.get("runtime_peak_resident_bytes", 0))
     qvl_stats = report["qwen_vl_hybrid_mtp"]
     op_hotspots = report["operator_hotspots"]
-    eff_dev = report["device"]
+    eff_dev = str(report.get("device", "cpu")).lower()
+    env = report.get("environment") or {}
+    kt = report.get("kernel_telemetry") or {}
+    prov = report.get("workload_provenance") or {}
 
-    gates = {
-        "uma_budget_respected": (peak_act <= budget_b) if budget_b > 0 else True,
-        "vision_hibernated_zero_decode_bytes": int(qvl_stats["vision_resident_bytes_decode"]) == 0,
-        "lossless_mtp_speculative_parity": bool(qvl_stats["lossless_mtp_verified"]),
-        "exclusive_hotswap_residency_bounded": (peak_act < int(total_fp * 0.85)) if total_fp > 0 else True,
-        "operator_profiler_captured": len(op_hotspots) >= 4 and sum(int(e["calls"]) for e in op_hotspots) > 0,
-        "tensor_core_telemetries_active": (
-            (
-                report["kernel_telemetry"]["vision_tc"].get("linear_tc_calls", 0) > 0
-                and report["kernel_telemetry"]["gdn_wy"].get("total_calls", 0) > 0
-                and report["kernel_telemetry"]["nsa_int4"].get("int4_paged_decode_calls", 0) > 0
+    lossless_val = qvl_stats.get("lossless_mtp_verified")
+    if lossless_val is None:
+        lossless_status = "not_tested"
+    elif lossless_val is True:
+        lossless_status = "pass"
+    else:
+        lossless_status = "fail"
+
+    vis_dec = qvl_stats.get("vision_resident_bytes_decode")
+    if vis_dec is None:
+        vis_hib_status = "not_tested"
+    else:
+        vis_hib_status = "pass" if int(vis_dec) == 0 else "fail"
+
+    is_cuda_dev = eff_dev.startswith("cuda")
+    cuda_rt = kt.get("cuda_runtime") or {}
+    cuda_simulated = bool(env.get("cuda_backend_simulated")) or bool(cuda_rt.get("simulated"))
+
+    if not is_cuda_dev:
+        tc_status = "not_applicable"
+        platform_status = "not_applicable"
+        workload_status = "not_applicable"
+    else:
+        if cuda_simulated or not bool(env.get("cuda_backend_available", cuda_rt.get("available", False))):
+            tc_status = "not_applicable"
+        else:
+            vtc = kt.get("vision_tc") or {}
+            gdn = kt.get("gdn_wy") or {}
+            nsa4 = kt.get("nsa_int4") or {}
+            vision_linear_tc_ok = (
+                int(vtc.get("linear_tc_calls", 0)) > 0
+                and (int(vtc.get("fp16_tc_calls", 0)) + int(vtc.get("bf16_tc_calls", 0))) > 0
             )
-            if eff_dev == "cuda"
-            else True
-        ),
+            gdn_wy_tc_ok = (
+                int(gdn.get("total_calls", 0)) > 0
+                and (int(gdn.get("wy_fp16_tc_calls", 0)) + int(gdn.get("wy_bf16_tc_calls", 0))) > 0
+            )
+            nsa_int4_ok = (
+                int(nsa4.get("int4_paged_decode_calls", 0)) > 0
+                and int(nsa4.get("last_effective_tc_mode", 0)) in (1, 2)
+            )
+            if not (vision_linear_tc_ok and gdn_wy_tc_ok and nsa_int4_ok):
+                tc_status = "fail"
+            elif bool(kt.get("target_completion_verified", False)):
+                tc_status = "pass"
+            else:
+                # Per S1_FINAL_REVIEW: submission/counter evidence alone without S5
+                # device-completion proof does not certify target hardware path pass.
+                tc_status = "not_tested"
+
+        verified_orin_hw = (
+            bool(env.get("verified_orin_hardware", False))
+            and not bool(env.get("sysfs_override_active", False))
+            and not cuda_simulated
+            and str(env.get("inferred_orin_profile", "unknown")) in ORIN_HARDWARE_PROFILES
+        )
+        platform_status = "pass" if verified_orin_hw else "fail"
+
+        real_weights = prov.get("weight_source") == "real"
+        real_samples = prov.get("sample_source") == "real"
+        workload_status = "pass" if (real_weights and real_samples) else "not_tested"
+
+    gate_statuses = {
+        "uma_budget_respected": ("pass" if peak_act <= budget_b else "fail") if budget_b > 0 else "not_tested",
+        "vision_hibernated_zero_decode_bytes": vis_hib_status,
+        "lossless_mtp_speculative_parity": lossless_status,
+        "exclusive_hotswap_residency_bounded": ("pass" if peak_act < int(total_fp * 0.85) else "fail") if total_fp > 0 else "not_tested",
+        "operator_profiler_captured": "pass" if (len(op_hotspots) >= 4 and sum(int(e["calls"]) for e in op_hotspots) > 0) else "fail",
+        "tensor_core_telemetries_active": tc_status,
+        "orin_platform_verified": platform_status,
+        "real_workload_evidence": workload_status,
     }
+    gates = {k: (status == "pass") for k, status in gate_statuses.items()}
+    functional_smoke_passed = all(gate_statuses[k] == "pass" for k in FUNCTIONAL_SMOKE_GATES)
+    orin_hardware_passed = functional_smoke_passed and all(gate_statuses[k] == "pass" for k in ORIN_HARDWARE_GATES)
     return {
-        "all_passed": all(gates.values()),
+        "all_passed": functional_smoke_passed,
+        "all_passed_semantics": "functional_smoke_passed",
+        "functional_smoke_passed": functional_smoke_passed,
+        "orin_hardware_passed": orin_hardware_passed,
         "gates": gates,
+        "gate_statuses": gate_statuses,
+        "functional_gate_names": list(FUNCTIONAL_SMOKE_GATES),
+        "hardware_gate_names": list(ORIN_HARDWARE_GATES),
     }
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        for chunk in iter(lambda: fp.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_image_sample(sample_path: Path, img_h: int, img_w: int) -> tuple[np.ndarray, np.ndarray, dict]:
+    p = sample_path.expanduser().resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"Image sample not found: {p}")
+    if p.suffix.lower() == ".npy":
+        arr = np.load(p)
+    else:
+        from PIL import Image
+
+        arr = np.asarray(Image.open(p).convert("RGB"))
+    arr = np.asarray(arr)
+    if arr.ndim == 2:
+        arr = np.stack([arr, arr, arr], axis=-1)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        raise ValueError(f"Expected HxWx3 image sample in {p}, got shape {arr.shape}")
+    arr = arr[:, :, :3]
+    if np.issubdtype(arr.dtype, np.floating):
+        f32 = np.clip(arr.astype(np.float32), 0.0, 1.0)
+        u8 = np.clip(np.rint(f32 * 255.0), 0, 255).astype(np.uint8)
+    else:
+        u8 = np.clip(arr, 0, 255).astype(np.uint8)
+        f32 = (u8.astype(np.float32) / 255.0).astype(np.float32)
+    if u8.shape[:2] != (img_h, img_w):
+        ys = np.linspace(0, u8.shape[0] - 1, img_h).astype(np.int64)
+        xs = np.linspace(0, u8.shape[1] - 1, img_w).astype(np.int64)
+        u8 = np.ascontiguousarray(u8[np.ix_(ys, xs)])
+        f32 = np.ascontiguousarray(f32[np.ix_(ys, xs)])
+    return u8, f32, {"path": str(p), "sha256": _file_sha256(p), "shape": list(u8.shape)}
+
+
+def _load_video_sample(sample_path: Path, img_h: int, img_w: int) -> tuple[list[np.ndarray], np.ndarray, dict]:
+    p = sample_path.expanduser().resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"Video sample not found: {p}")
+    arr = np.asarray(np.load(p))
+    if arr.ndim != 4:
+        raise ValueError(f"Expected 4D video sample (T,H,W,3) or (T,3,H,W) in {p}, got shape {arr.shape}")
+    if arr.shape[-1] == 3:
+        thwc = arr
+    elif arr.shape[1] == 3:
+        thwc = np.transpose(arr, (0, 2, 3, 1))
+    else:
+        raise ValueError(f"Expected 3-channel video sample in {p}, got shape {arr.shape}")
+    if thwc.shape[0] < 2:
+        thwc = np.concatenate([thwc, thwc[-1:]], axis=0)
+    frames_u8: list[np.ndarray] = []
+    frames_f32_chw: list[np.ndarray] = []
+    for t in range(min(2, thwc.shape[0])):
+        fr = thwc[t]
+        if np.issubdtype(fr.dtype, np.floating):
+            f32 = np.clip(fr.astype(np.float32), 0.0, 1.0)
+            u8 = np.clip(np.rint(f32 * 255.0), 0, 255).astype(np.uint8)
+        else:
+            u8 = np.clip(fr, 0, 255).astype(np.uint8)
+            f32 = (u8.astype(np.float32) / 255.0).astype(np.float32)
+        if u8.shape[:2] != (img_h, img_w):
+            ys = np.linspace(0, u8.shape[0] - 1, img_h).astype(np.int64)
+            xs = np.linspace(0, u8.shape[1] - 1, img_w).astype(np.int64)
+            u8 = np.ascontiguousarray(u8[np.ix_(ys, xs)])
+            f32 = np.ascontiguousarray(f32[np.ix_(ys, xs)])
+        frames_u8.append(u8)
+        frames_f32_chw.append(np.transpose(f32, (2, 0, 1)))
+    vid_f32 = np.ascontiguousarray(np.stack(frames_f32_chw, axis=0), dtype=np.float32)
+    return frames_u8, vid_f32, {"path": str(p), "sha256": _file_sha256(p), "shape": list(vid_f32.shape)}
 
 
 def profile_multimodal_e2e_chain(
@@ -527,6 +755,8 @@ def profile_multimodal_e2e_chain(
     qwen_vl_bundle_dir: str | Path | None = None,
     dinov3_plan_path: str | Path | None = None,
     sam2_bundle_dir: str | Path | None = None,
+    image_sample_path: str | Path | None = None,
+    video_sample_path: str | Path | None = None,
     device: str = "auto",
     orin_profile: str = "agx_orin_64gb",
     uma_budget_bytes: int = 0,
@@ -673,11 +903,45 @@ def profile_multimodal_e2e_chain(
         def _now_us() -> float:
             return float(time.perf_counter_ns() - t_origin_ns) / 1000.0
 
+        real_weight_flags = [
+            qwen_vl_bundle_dir is not None,
+            dinov3_plan_path is not None,
+            sam2_bundle_dir is not None,
+        ]
+        if all(real_weight_flags):
+            weight_source = "real"
+        elif any(real_weight_flags):
+            weight_source = "partial_synthetic"
+        else:
+            weight_source = "synthetic"
+        weight_artifacts = {
+            "qwen_vl_bundle": str(qvl_dir) if qwen_vl_bundle_dir is not None else "synthetic",
+            "dinov3_plan": str(dino_p) if dinov3_plan_path is not None else "synthetic",
+            "sam2_bundle": str(sam2_dir) if sam2_bundle_dir is not None else "synthetic",
+        }
+
         rng = np.random.default_rng(20261231)
-        img_u8 = rng.integers(0, 255, size=(img_h, img_w, 3), dtype=np.uint8)
-        vid_u8 = [rng.integers(0, 255, size=(img_h, img_w, 3), dtype=np.uint8) for _ in range(2)]
-        img_f32 = rng.uniform(0.0, 1.0, size=(img_h, img_w, 3)).astype(np.float32)
-        vid_f32 = rng.uniform(0.0, 1.0, size=(2, 3, img_h, img_w)).astype(np.float32)
+        sample_artifacts: dict = {}
+        if image_sample_path is not None:
+            img_u8, img_f32, sample_artifacts["image"] = _load_image_sample(Path(image_sample_path), img_h, img_w)
+        else:
+            img_u8 = rng.integers(0, 255, size=(img_h, img_w, 3), dtype=np.uint8)
+            img_f32 = rng.uniform(0.0, 1.0, size=(img_h, img_w, 3)).astype(np.float32)
+            sample_artifacts["image"] = "synthetic_random"
+
+        if video_sample_path is not None:
+            vid_u8, vid_f32, sample_artifacts["video"] = _load_video_sample(Path(video_sample_path), img_h, img_w)
+        else:
+            vid_u8 = [rng.integers(0, 255, size=(img_h, img_w, 3), dtype=np.uint8) for _ in range(2)]
+            vid_f32 = rng.uniform(0.0, 1.0, size=(2, 3, img_h, img_w)).astype(np.float32)
+            sample_artifacts["video"] = "synthetic_random"
+
+        if image_sample_path is not None and video_sample_path is not None:
+            sample_source = "real"
+        elif image_sample_path is not None or video_sample_path is not None:
+            sample_source = "partial_synthetic"
+        else:
+            sample_source = "synthetic_random"
 
         eff_budget = int(uma_budget_bytes)
         if eff_budget <= 0:
@@ -790,7 +1054,7 @@ def profile_multimodal_e2e_chain(
                     )
                     qvl_run_stats = dict(qvl_sess.last_stats)
 
-                    lossless_ok = True
+                    lossless_ok: bool | None = None
                     if verify_lossless:
                         s_ver = _now_us()
                         ar_ids, _ = qvl_sess.generate(
@@ -899,6 +1163,12 @@ def profile_multimodal_e2e_chain(
             "device": eff_dev,
             "orin_profile": orin_profile,
             "orin_hardware_spec": ORIN_HARDWARE_PROFILES[orin_profile],
+            "workload_provenance": {
+                "weight_source": weight_source,
+                "weight_artifacts": weight_artifacts,
+                "sample_source": sample_source,
+                "sample_artifacts": sample_artifacts,
+            },
             "environment": probe_jetpack6_environment(device=eff_dev),
             "stages": [
                 {
@@ -948,6 +1218,7 @@ def profile_multimodal_e2e_chain(
                 "nsa_sparse": cuda_nsa_stats() if eff_dev == "cuda" else {"available": False},
                 "nsa_int4": cuda_nsa_int4_stats() if eff_dev == "cuda" else {"available": False},
                 "cuda_runtime": cuda_runtime_stats() if eff_dev == "cuda" else {"available": False},
+                "target_completion_verified": False,
             },
         }
         report["acceptance"] = evaluate_orin_acceptance_gates(report)

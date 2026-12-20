@@ -1268,24 +1268,6 @@ void paged_nsa_kv_int4_attention_forward(
     );
     uint64_t had_rots = ((cfg.had_k > 1 ? 1ULL : 0ULL) + (cfg.had_v > 1 ? 1ULL : 0ULL)) * (uint64_t)cfg.B * (uint64_t)cfg.Q_H * (uint64_t)cfg.S_q;
 
-    crt_nsa_record_paged_external(
-        cfg.eff_tc, cfg.Bk, cfg.eff_top_k, cfg.eff_win,
-        cand_blks_acc, sel_blks_acc, mma_tiles_acc, actual_int4_bytes_acc, dense_fp16_bytes_acc
-    );
-    auto& st4 = crt_nsa_int4_tel();
-    st4.int4_paged_decode_calls.fetch_add(1, std::memory_order_relaxed);
-    st4.hadamard_rotations.fetch_add(had_rots, std::memory_order_relaxed);
-    st4.int4_kv_bytes_actual_read.fetch_add(actual_int4_bytes_acc, std::memory_order_relaxed);
-    st4.fp16_nsa_kv_bytes_equiv.fetch_add(fp16_nsa_equiv_acc, std::memory_order_relaxed);
-    st4.dense_fp16_kv_bytes_baseline.fetch_add(dense_fp16_bytes_acc, std::memory_order_relaxed);
-    st4.pool_resident_int4_bytes.store(pool_int4_b, std::memory_order_relaxed);
-    st4.pool_resident_fp16_bytes.store(pool_fp16_b, std::memory_order_relaxed);
-    st4.int4_unpacked_vectors.fetch_add(unpack_vecs_acc, std::memory_order_relaxed);
-    st4.last_use_hadamard.store(use_hadamard ? 1 : 0, std::memory_order_relaxed);
-    st4.last_key_group_size.store(cfg.g_kd, std::memory_order_relaxed);
-    st4.last_hadamard_block_dim.store(cfg.had_k, std::memory_order_relaxed);
-    st4.last_effective_tc_mode.store(cfg.eff_tc, std::memory_order_relaxed);
-
 #if defined(__CUDACC__)
     size_t ws_stride_f = (size_t)cfg.max_rows_pad * ((size_t)cfg.D_h_pad + 3U * (size_t)cfg.D_v_pad + (size_t)cfg.max_blks_pad + (size_t)cfg.Bk_pad + 4U) +
                          (size_t)cfg.max_blks_pad * (1U + (size_t)cfg.D_h_pad + (size_t)cfg.D_v_pad) +
@@ -1294,10 +1276,12 @@ void paged_nsa_kv_int4_attention_forward(
     float* d_ws_all = static_cast<float*>(crt_acquire_scratch(12, jobs * ws_stride_f * sizeof(float)));
     int* d_ibuf_all = static_cast<int*>(crt_acquire_scratch(13, jobs * ibuf_stride_i * sizeof(int)));
     if (!d_ws_all || !d_ibuf_all) return;
+    (void)cudaGetLastError();
     crt_p21_paged_nsa_int4_tc_kernel<<<(unsigned int)jobs, 128, 0, crt_p21_stream(ws)>>>(
         jobs, cfg, dq, dkc_i4, dvc_i4, dks, dvs, dbt, dcl, dksum, dvsum, dgate, dbg,
         d_ws_all, ws_stride_f, d_ibuf_all, ibuf_stride_i, dy
     );
+    if (cudaGetLastError() != cudaSuccess) return;
 #else
     bool enable_mt = (jobs >= 2U && cand_blks_acc >= 32ULL);
     crt_p21_parallel_for(jobs, enable_mt, [&](size_t s, size_t e) {
@@ -1540,6 +1524,23 @@ void paged_nsa_kv_int4_attention_forward(
 #endif
 
     crt_download_output(Y, dy);
+    crt_nsa_record_paged_external(
+        cfg.eff_tc, cfg.Bk, cfg.eff_top_k, cfg.eff_win,
+        cand_blks_acc, sel_blks_acc, mma_tiles_acc, actual_int4_bytes_acc, dense_fp16_bytes_acc
+    );
+    auto& st4 = crt_nsa_int4_tel();
+    st4.int4_paged_decode_calls.fetch_add(1, std::memory_order_relaxed);
+    st4.hadamard_rotations.fetch_add(had_rots, std::memory_order_relaxed);
+    st4.int4_kv_bytes_actual_read.fetch_add(actual_int4_bytes_acc, std::memory_order_relaxed);
+    st4.fp16_nsa_kv_bytes_equiv.fetch_add(fp16_nsa_equiv_acc, std::memory_order_relaxed);
+    st4.dense_fp16_kv_bytes_baseline.fetch_add(dense_fp16_bytes_acc, std::memory_order_relaxed);
+    st4.pool_resident_int4_bytes.store(pool_int4_b, std::memory_order_relaxed);
+    st4.pool_resident_fp16_bytes.store(pool_fp16_b, std::memory_order_relaxed);
+    st4.int4_unpacked_vectors.fetch_add(unpack_vecs_acc, std::memory_order_relaxed);
+    st4.last_use_hadamard.store(use_hadamard ? 1 : 0, std::memory_order_relaxed);
+    st4.last_key_group_size.store(cfg.g_kd, std::memory_order_relaxed);
+    st4.last_hadamard_block_dim.store(cfg.had_k, std::memory_order_relaxed);
+    st4.last_effective_tc_mode.store(cfg.eff_tc, std::memory_order_relaxed);
 }
 
 
