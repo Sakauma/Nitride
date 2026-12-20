@@ -14,9 +14,10 @@ if str(ROOT) not in sys.path:
 from tools.audit_ops import audit, strict_failures
 from tools.abi_manifest import DEFAULT_MANIFEST, build_manifest, compare_manifests
 from tools.benchmark_runtime import BENCHMARKS, _load_baseline
+from tools.onnx_semantic_matrix import DEFAULT_CONSTRAINTS as ONNX_SEMANTIC_MATRIX_CONSTRAINTS
 from tools.onnx_semantic_matrix import DEFAULT_JSON as ONNX_SEMANTIC_MATRIX_JSON
 from tools.onnx_semantic_matrix import DEFAULT_MARKDOWN as ONNX_SEMANTIC_MATRIX_MARKDOWN
-from tools.onnx_semantic_matrix import build_matrix as build_onnx_semantic_matrix
+from tools.onnx_semantic_matrix import check_matrix_files as check_onnx_semantic_matrix_files
 from tools.release_trend_history import validate_trend_history
 
 
@@ -138,44 +139,12 @@ REQUIRED_FAILURE_TRIAGE_FIELDS = {
 }
 
 
-def _stable_semantic_matrix(payload: dict[str, object]) -> dict[str, object]:
-    stable = dict(payload)
-    stable.pop("generated_at", None)
-    return stable
-
-
 def _check_onnx_semantic_matrix() -> tuple[dict[str, object], list[str]]:
-    failures = []
-    current_payload, matrix_failures = build_onnx_semantic_matrix()
-    if matrix_failures:
-        failures.append("ONNX semantic matrix has weak rows: " + ", ".join(matrix_failures))
-    if current_payload["verified_count"] != current_payload["official_onnx_latest_count"]:
-        failures.append("ONNX semantic matrix verified_count must equal official latest count")
-    if current_payload["missing_or_weak_count"] != 0:
-        failures.append("ONNX semantic matrix must not contain runtime-only or weak rows")
-    if current_payload["deprecated_alias_count"] < 2:
-        failures.append("ONNX semantic matrix must record deprecated aliases for Scatter and Upsample")
-
-    if not ONNX_SEMANTIC_MATRIX_JSON.exists():
-        failures.append("ONNX semantic matrix JSON report is missing")
-    else:
-        try:
-            stored_payload = json.loads(ONNX_SEMANTIC_MATRIX_JSON.read_text(encoding="utf-8"))
-        except Exception as exc:
-            failures.append(f"ONNX semantic matrix JSON report is not readable: {exc}")
-        else:
-            if _stable_semantic_matrix(stored_payload) != _stable_semantic_matrix(current_payload):
-                failures.append("ONNX semantic matrix JSON report is stale; rerun make onnx-semantic-matrix")
-
-    if not ONNX_SEMANTIC_MATRIX_MARKDOWN.exists():
-        failures.append("ONNX semantic matrix Markdown report is missing")
-    else:
-        text = ONNX_SEMANTIC_MATRIX_MARKDOWN.read_text(encoding="utf-8")
-        for required in ["Deprecated aliases covered by canonical classes", "Scatter", "Upsample"]:
-            if required not in text:
-                failures.append(f"ONNX semantic matrix Markdown report is missing {required!r}")
-
-    return current_payload, failures
+    return check_onnx_semantic_matrix_files(
+        ONNX_SEMANTIC_MATRIX_JSON,
+        ONNX_SEMANTIC_MATRIX_MARKDOWN,
+        constraints_path=ONNX_SEMANTIC_MATRIX_CONSTRAINTS,
+    )
 
 
 def _load_pyproject() -> dict:
@@ -529,9 +498,11 @@ def build_release_summary() -> tuple[dict[str, object], list[str]]:
         "numerical_plan_count": metadata["numerical_plan_count"],
         "numerical_plan_total_count": metadata["numerical_plan_total_count"],
         "mixed_precision_plan_count": metadata["mixed_precision_plan_count"],
-        "onnx_semantic_verified": semantic_matrix["verified_count"],
+        "onnx_semantic_static_covered": semantic_matrix["static_covered_count"],
         "onnx_semantic_missing_or_weak": semantic_matrix["missing_or_weak_count"],
         "onnx_semantic_deprecated_aliases": semantic_matrix["deprecated_alias_count"],
+        "onnx_semantic_onnx_version": semantic_matrix["onnx_version"],
+        "onnx_semantic_max_opset": semantic_matrix["onnx_max_opset"],
         "runtime_library": str(runtime_library),
         "runtime_library_present": runtime_library.exists(),
         "c_backend_shard_line_limit": C_BACKEND_MAX_SHARD_LINES,
@@ -572,8 +543,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"- default numerical plans: {summary['numerical_plan_total_count']}")
     print(f"- mixed precision numerical plans: {summary['mixed_precision_plan_count']}")
     print(
-        "- ONNX semantic matrix verified / weak / deprecated aliases: "
-        f"{summary['onnx_semantic_verified']}/"
+        "- ONNX semantic matrix static covered / weak / deprecated aliases "
+        f"(onnx=={summary['onnx_semantic_onnx_version']}, opset<={summary['onnx_semantic_max_opset']}): "
+        f"{summary['onnx_semantic_static_covered']}/"
         f"{summary['onnx_semantic_missing_or_weak']}/"
         f"{summary['onnx_semantic_deprecated_aliases']}"
     )

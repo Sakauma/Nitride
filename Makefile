@@ -43,7 +43,7 @@ CPP_HEADERS = $(wildcard include/orinflow/*.h) $(wildcard include/orinflow/*.hpp
 
 all: $(TARGET)
 
-.PHONY: all clean check test cuda-runtime standalone-runner chat-runner serve-runner orinflow-cli install-sdk jetpack6-sdk orin-profile-verify audit abi-check benchmark benchmark-baseline-check benchmark-fixed-runner-check benchmark-smoke benchmark-smoke-report manylinux-wheelhouse-check manylinux-wheelhouse-check-full manylinux-wheels manylinux-wheels-full model-smoke onnx-semantic-matrix package-smoke release-artifacts release-dashboard release-preflight release-trend-history release-trend-history-refresh sanitize sanitize-cpp release-check verify verify-cpu verify-cuda-smoke verify-cuda-full
+.PHONY: all clean check test cuda-runtime standalone-runner chat-runner serve-runner orinflow-cli install-sdk jetpack6-sdk orin-profile-verify audit abi-check benchmark benchmark-baseline-check benchmark-fixed-runner-check benchmark-smoke benchmark-smoke-report manylinux-wheelhouse-check manylinux-wheelhouse-check-full manylinux-wheels manylinux-wheels-full model-smoke onnx-semantic-matrix onnx-semantic-matrix-refresh package-smoke release-artifacts release-dashboard release-preflight release-trend-history release-trend-history-refresh sanitize sanitize-cpp release-check verify verify-cpu verify-cuda-smoke verify-cuda-full
 
 $(TARGET): $(SRCS) $(HEADERS)
 	@echo "Compiling C extension..."
@@ -182,6 +182,9 @@ model-smoke: all
 
 onnx-semantic-matrix:
 	$(PYTHON) tools/onnx_semantic_matrix.py --check --json docs/onnx_semantic_matrix.json --markdown docs/onnx_semantic_matrix.md
+
+onnx-semantic-matrix-refresh:
+	$(PYTHON) tools/onnx_semantic_matrix.py --write --json docs/onnx_semantic_matrix.json --markdown docs/onnx_semantic_matrix.md
 
 package-smoke:
 	$(PYTHON) tools/package_smoke.py

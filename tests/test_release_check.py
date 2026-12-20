@@ -141,3 +141,85 @@ def test_release_check_requires_c_backend_shard_budget():
     ]:
         assert path in REQUIRED_FILES
     assert _check_c_backend_shard_budgets() == []
+
+
+def test_release_check_semantic_matrix_function_and_process_gates(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    from tools import onnx_semantic_matrix, release_check
+
+    # 1. Function-level check on synced repository baseline passes with 0 failures and 0 writes
+    orig_json = release_check.ONNX_SEMANTIC_MATRIX_JSON
+    orig_md = release_check.ONNX_SEMANTIC_MATRIX_MARKDOWN
+    orig_json_sha = hashlib.sha256(orig_json.read_bytes()).hexdigest()
+    orig_md_sha = hashlib.sha256(orig_md.read_bytes()).hexdigest()
+
+    payload, failures = release_check._check_onnx_semantic_matrix()
+    assert failures == []
+    assert payload["static_covered_count"] == payload["official_onnx_latest_count"] == 200
+    assert payload["onnx_version"] == "1.21.0"
+    assert payload["onnx_max_opset"] == 26
+    assert hashlib.sha256(orig_json.read_bytes()).hexdigest() == orig_json_sha
+    assert hashlib.sha256(orig_md.read_bytes()).hexdigest() == orig_md_sha
+
+    # 2. Function-level check on drifted Markdown & missing JSON catches specific reasons with 0 writes
+    tmp_json = tmp_path / "matrix.json"
+    tmp_md = tmp_path / "matrix.md"
+    tmp_json.write_bytes(orig_json.read_bytes())
+    tmp_md.write_text(
+        orig_md.read_text(encoding="utf-8").replace("`Add` | 14", "`Add` | 99", 1),
+        encoding="utf-8",
+    )
+    old_ts = 1700000000
+    os.utime(tmp_json, (old_ts, old_ts))
+    os.utime(tmp_md, (old_ts, old_ts))
+
+    monkeypatch.setattr(release_check, "ONNX_SEMANTIC_MATRIX_JSON", tmp_json)
+    monkeypatch.setattr(release_check, "ONNX_SEMANTIC_MATRIX_MARKDOWN", tmp_md)
+    _p, md_failures = release_check._check_onnx_semantic_matrix()
+    assert any("Markdown report is stale or drifted" in msg for msg in md_failures)
+    assert int(tmp_md.stat().st_mtime) == old_ts
+
+    tmp_json.unlink()
+    _p, missing_failures = release_check._check_onnx_semantic_matrix()
+    assert any("JSON report is missing" in msg for msg in missing_failures)
+    assert not tmp_json.exists()
+
+    # 3. Process-level check on tools/onnx_semantic_matrix.py --check (pass vs drift)
+    proc_ok = subprocess.run(
+        [sys.executable, "tools/onnx_semantic_matrix.py", "--check"],
+        capture_output=True,
+        text=True,
+    )
+    assert proc_ok.returncode == 0
+    assert "read-only" in proc_ok.stdout
+
+    proc_fail = subprocess.run(
+        [
+            sys.executable,
+            "tools/onnx_semantic_matrix.py",
+            "--check",
+            "--json",
+            str(orig_json),
+            "--markdown",
+            str(tmp_md),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc_fail.returncode == 1
+    assert "Markdown report is stale or drifted" in proc_fail.stderr
+    assert int(tmp_md.stat().st_mtime) == old_ts
+
+    # 4. Process-level isolated check on tools/release_check.py when tensor_ops.so is present
+    if (Path(release_check.ROOT) / "tensor_ops.so").is_file():
+        proc_rc = subprocess.run(
+            [sys.executable, "tools/release_check.py"],
+            capture_output=True,
+            text=True,
+        )
+        assert proc_rc.returncode == 0, proc_rc.stderr
+        assert "static covered / weak / deprecated aliases" in proc_rc.stdout

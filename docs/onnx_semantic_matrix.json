@@ -1,10 +1,34 @@
 {
   "deprecated_alias_count": 2,
   "deprecated_count": 2,
-  "generated_at": "2026-12-11T06:27:05.156629+00:00",
+  "generated_at": "2026-12-20T07:32:45.000602+00:00",
+  "historical_snapshot_provenance": {
+    "generated_at": "2026-12-11T06:27:05.156629+00:00",
+    "note": "Pre-S1 static report was generated under a newer ONNX build (203 official default-domain ops, max opset 28). Under locked constraints.txt (onnx==1.21.0), the official default domain defines 200 ops up to opset 26; CausalConvWithState, LinearAttention, and SwiGLU remain repository operators while the S1 static baseline tracks locked onnx==1.21.0. Runtime execution evidence is strictly separate (--evidence / --tiered-json).",
+    "official_onnx_latest_count": 203,
+    "onnx_max_opset": 28,
+    "removed_under_locked_onnx_1_21_0": [
+      {
+        "historical_since_version": 27,
+        "op_type": "CausalConvWithState"
+      },
+      {
+        "historical_since_version": 27,
+        "op_type": "LinearAttention"
+      },
+      {
+        "historical_since_version": 28,
+        "op_type": "SwiGLU"
+      }
+    ],
+    "since_version_diff_count_under_locked_onnx_1_21_0": 20
+  },
+  "locked_onnx_version": "1.21.0",
   "missing_or_weak_count": 0,
-  "official_onnx_latest_count": 203,
+  "official_onnx_latest_count": 200,
   "official_onnx_latest_error": null,
+  "onnx_max_opset": 26,
+  "onnx_version": "1.21.0",
   "operator_class_count": 204,
   "rows": [
     {
@@ -30,9 +54,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -58,9 +82,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -86,9 +110,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -114,9 +138,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -142,9 +166,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -170,9 +194,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 7,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -198,9 +222,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -226,9 +250,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -254,9 +278,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -282,9 +306,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -310,9 +334,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -338,9 +362,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -365,10 +389,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 25,
-      "status": "verified",
+      "since_version": 24,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -394,9 +418,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -422,9 +446,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 15,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -450,9 +474,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -478,9 +502,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 26,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -505,10 +529,10 @@
         "deep_semantic_pytest",
         "numerical_plan"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 11,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -534,9 +558,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -562,9 +586,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -590,9 +614,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -618,9 +642,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -646,9 +670,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -673,10 +697,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 25,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -702,37 +726,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
-      ]
-    },
-    {
-      "deprecated": false,
-      "direct_import_class_supported": true,
-      "direct_operator_classes": [
-        "CausalConvWithState"
-      ],
-      "import_supported": true,
-      "normalized_name": "CAUSALCONVWITHSTATE",
-      "op_type": "CausalConvWithState",
-      "operator_classes": [
-        "CausalConvWithState"
-      ],
-      "runtime_kinds": [
-        "C-backed"
-      ],
-      "semantic_alias": null,
-      "semantic_evidence": [
-        "c_runtime",
-        "cuda_verifier",
-        "numerical_plan",
-        "onnx_reference_pytest"
-      ],
-      "since_version": 27,
-      "status": "verified",
-      "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -758,9 +754,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -785,10 +781,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 12,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -814,9 +810,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -842,9 +838,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -870,9 +866,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -897,10 +893,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 11,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -926,9 +922,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -952,9 +948,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -978,9 +974,9 @@
         "python_orchestration"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1006,9 +1002,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1034,9 +1030,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1062,9 +1058,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 10,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1090,9 +1086,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1118,9 +1114,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1146,9 +1142,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1174,9 +1170,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 26,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1202,9 +1198,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1230,9 +1226,9 @@
         "numerical_plan"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1258,9 +1254,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1285,10 +1281,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 13,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1313,10 +1309,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 25,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1342,9 +1338,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1370,9 +1366,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1398,9 +1394,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1426,9 +1422,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1453,10 +1449,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 12,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1482,9 +1478,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1510,9 +1506,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 19,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1538,9 +1534,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1566,9 +1562,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1594,9 +1590,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1622,9 +1618,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1650,9 +1646,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1678,9 +1674,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1706,9 +1702,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1734,9 +1730,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1762,9 +1758,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1790,9 +1786,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1818,9 +1814,9 @@
         "numerical_plan"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1846,9 +1842,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1874,9 +1870,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1902,9 +1898,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1930,9 +1926,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1958,9 +1954,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -1986,9 +1982,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 16,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2014,9 +2010,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2042,9 +2038,9 @@
         "numerical_plan"
       ],
       "since_version": 21,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2070,9 +2066,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2098,9 +2094,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2126,9 +2122,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2154,9 +2150,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2182,9 +2178,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2210,9 +2206,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2236,9 +2232,9 @@
         "python_orchestration"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2262,9 +2258,9 @@
         "python_orchestration"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2290,9 +2286,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2318,9 +2314,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2346,9 +2342,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2374,9 +2370,9 @@
         "numerical_plan"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2402,9 +2398,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2430,9 +2426,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2458,9 +2454,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 16,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2486,9 +2482,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2514,37 +2510,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 16,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
-      ]
-    },
-    {
-      "deprecated": false,
-      "direct_import_class_supported": true,
-      "direct_operator_classes": [
-        "LinearAttention"
-      ],
-      "import_supported": true,
-      "normalized_name": "LINEARATTENTION",
-      "op_type": "LinearAttention",
-      "operator_classes": [
-        "LinearAttention"
-      ],
-      "runtime_kinds": [
-        "C-backed"
-      ],
-      "semantic_alias": null,
-      "semantic_evidence": [
-        "c_runtime",
-        "cuda_verifier",
-        "numerical_plan",
-        "onnx_reference_pytest"
-      ],
-      "since_version": 27,
-      "status": "verified",
-      "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2570,9 +2538,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2598,9 +2566,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2624,9 +2592,9 @@
         "python_orchestration"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2652,9 +2620,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2680,9 +2648,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2708,9 +2676,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2736,9 +2704,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 10,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2764,9 +2732,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2792,9 +2760,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2820,9 +2788,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2848,9 +2816,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2876,9 +2844,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2904,9 +2872,9 @@
         "numerical_plan"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2932,9 +2900,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2960,9 +2928,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -2988,9 +2956,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3015,10 +2983,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 13,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3044,9 +3012,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3072,9 +3040,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3100,9 +3068,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3128,9 +3096,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3156,9 +3124,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3184,9 +3152,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3212,9 +3180,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 1,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3239,10 +3207,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 11,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3265,10 +3233,10 @@
         "deep_semantic_pytest",
         "python_orchestration"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 15,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3291,10 +3259,10 @@
         "deep_semantic_pytest",
         "python_orchestration"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 18,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3317,10 +3285,10 @@
         "deep_semantic_pytest",
         "python_orchestration"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 18,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3346,9 +3314,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 7,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3374,9 +3342,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 16,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3402,9 +3370,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3430,9 +3398,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 15,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3458,9 +3426,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 10,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3486,9 +3454,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 21,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3513,10 +3481,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 25,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3542,9 +3510,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 23,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3570,9 +3538,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3598,9 +3566,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3626,9 +3594,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3654,9 +3622,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3682,9 +3650,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3709,10 +3677,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 27,
-      "status": "verified",
+      "since_version": 11,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3738,9 +3706,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3766,9 +3734,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3794,9 +3762,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3821,10 +3789,10 @@
         "deep_semantic_pytest",
         "numerical_plan"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 18,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3849,10 +3817,10 @@
         "deep_semantic_pytest",
         "numerical_plan"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 18,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3878,9 +3846,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3906,9 +3874,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3934,9 +3902,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3962,9 +3930,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -3990,9 +3958,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4018,9 +3986,9 @@
         "numerical_plan"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4044,9 +4012,9 @@
         "python_orchestration"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4072,9 +4040,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4100,9 +4068,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4128,9 +4096,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 19,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4155,10 +4123,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 10,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4184,9 +4152,9 @@
         "numerical_plan"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4212,9 +4180,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 23,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4240,9 +4208,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4268,9 +4236,9 @@
         "numerical_plan"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4294,9 +4262,9 @@
         "python_orchestration"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4325,9 +4293,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4353,9 +4321,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4381,9 +4349,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4409,9 +4377,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4435,9 +4403,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4461,9 +4429,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4487,9 +4455,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4513,9 +4481,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4539,9 +4507,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4565,9 +4533,9 @@
         "python_orchestration"
       ],
       "since_version": 11,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4591,9 +4559,9 @@
         "python_orchestration"
       ],
       "since_version": 17,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4617,9 +4585,9 @@
         "python_orchestration"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4645,9 +4613,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 9,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4673,9 +4641,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4701,9 +4669,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4729,9 +4697,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4757,9 +4725,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4785,9 +4753,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4813,9 +4781,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4841,9 +4809,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4869,9 +4837,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4897,9 +4865,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4925,9 +4893,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4952,10 +4920,10 @@
         "numerical_plan",
         "onnx_reference_pytest"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 13,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -4981,9 +4949,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 18,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5007,9 +4975,9 @@
         "python_orchestration"
       ],
       "since_version": 24,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5035,9 +5003,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5063,9 +5031,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5089,9 +5057,9 @@
         "python_orchestration"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5115,9 +5083,9 @@
         "python_orchestration"
       ],
       "since_version": 10,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5141,9 +5109,9 @@
         "python_orchestration"
       ],
       "since_version": 20,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5169,9 +5137,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5197,37 +5165,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
-      ]
-    },
-    {
-      "deprecated": false,
-      "direct_import_class_supported": true,
-      "direct_operator_classes": [
-        "SwiGLU"
-      ],
-      "import_supported": true,
-      "normalized_name": "SWIGLU",
-      "op_type": "SwiGLU",
-      "operator_classes": [
-        "SwiGLU"
-      ],
-      "runtime_kinds": [
-        "C-backed"
-      ],
-      "semantic_alias": null,
-      "semantic_evidence": [
-        "c_runtime",
-        "cuda_verifier",
-        "numerical_plan",
-        "onnx_reference_pytest"
-      ],
-      "since_version": 28,
-      "status": "verified",
-      "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5253,9 +5193,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 24,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5281,9 +5221,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5309,9 +5249,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5337,9 +5277,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 24,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5363,9 +5303,9 @@
         "python_orchestration"
       ],
       "since_version": 9,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7 pytest \u8bed\u4e49\u9a8c\u8bc1"
+        "\u5df2\u6709 pytest \u8bed\u4e49\u7528\u4f8b\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5391,9 +5331,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 22,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5419,9 +5359,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 13,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5447,9 +5387,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 24,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5475,9 +5415,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5503,9 +5443,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 14,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5530,10 +5470,10 @@
         "deep_semantic_pytest",
         "numerical_plan"
       ],
-      "since_version": 28,
-      "status": "verified",
+      "since_version": 11,
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5559,9 +5499,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 25,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5590,9 +5530,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 10,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5618,9 +5558,9 @@
         "onnx_reference_pytest"
       ],
       "since_version": 16,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     },
     {
@@ -5646,13 +5586,13 @@
         "onnx_reference_pytest"
       ],
       "since_version": 7,
-      "status": "verified",
+      "static_coverage_status": "static_covered",
       "statuses": [
-        "\u5df2\u901a\u8fc7\u6570\u503c\u9a8c\u8bc1"
+        "\u5df2\u63a5\u5165\u6570\u503c\u4e0eCUDA\u8ba1\u5212\uff08\u9759\u6001\uff09"
       ]
     }
   ],
   "runtime_only_count": 0,
-  "schema_version": 1,
-  "verified_count": 203
+  "schema_version": 2,
+  "static_covered_count": 200
 }

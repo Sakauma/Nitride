@@ -17,7 +17,7 @@ def _info(class_name, *, numerical=True, cuda=True, c_runtime=True):
         import_supported=True,
         cuda_verified=cuda,
         numerical_planned=numerical,
-        status="已通过数值验证" if numerical and cuda else "已通过 pytest 语义验证",
+        status="已接入数值与CUDA计划（静态）" if numerical and cuda else "已有 pytest 语义用例（静态）",
         notes=(),
     )
 
@@ -44,7 +44,8 @@ def test_deprecated_official_aliases_are_verified_by_canonical_operator_classes(
     payload, failures = onnx_semantic_matrix.build_matrix()
 
     assert failures == []
-    assert payload["verified_count"] == 2
+    assert payload["static_covered_count"] == 2
+    assert "verified_count" not in payload
     assert payload["missing_or_weak_count"] == 0
     assert payload["deprecated_alias_count"] == 2
 
@@ -54,7 +55,7 @@ def test_deprecated_official_aliases_are_verified_by_canonical_operator_classes(
         "kind": "deprecated_alias",
         "canonical_operator_classes": ["ScatterElements"],
     }
-    assert rows["Scatter"]["status"] == "verified"
+    assert rows["Scatter"]["static_coverage_status"] == "static_covered"
     assert rows["Upsample"]["semantic_alias"]["canonical_operator_classes"] == ["Resize"]
 
 
@@ -62,7 +63,7 @@ def test_row_status_distinguishes_runtime_only_from_strong_semantic_evidence():
     assert onnx_semantic_matrix.row_status(True, [_info("Resize")], {"c_runtime"}) == "runtime_only"
     assert (
         onnx_semantic_matrix.row_status(True, [_info("Resize")], {"c_runtime", "numerical_plan"})
-        == "verified"
+        == "static_covered"
     )
     assert onnx_semantic_matrix.row_status(False, [_info("Resize")], {"numerical_plan"}) == "missing_import"
 
@@ -542,3 +543,270 @@ def test_tiered_matrix_cli_does_not_touch_default_static_files(tmp_path):
     assert tiered_out.exists()
     assert static_json.read_text(encoding="utf-8") == '{"sentinel": true}\n'
     assert static_md.read_text(encoding="utf-8") == "# sentinel\n"
+
+
+def test_bug12_audit_ops_uses_honest_static_labels():
+    from tools.audit_ops import audit
+
+    infos, _meta = audit()
+    statuses = {info.status for info in infos}
+    assert "已通过数值验证" not in statuses
+    assert "已通过 pytest 语义验证" not in statuses
+    assert "已接入数值与CUDA计划（静态）" in statuses
+    assert "已有 pytest 语义用例（静态）" in statuses
+
+
+def test_bug12_check_is_strictly_readonly_on_pass_and_all_failure_modes(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    json_path = tmp_path / "matrix.json"
+    md_path = tmp_path / "matrix.md"
+    constraints_path = tmp_path / "constraints.txt"
+    constraints_path.write_text("onnx==1.21.0\n", encoding="utf-8")
+
+    # Mutually exclusive --check and --write must fail with rc=2 and 0 writes
+    res_mutex = subprocess.run(
+        [
+            sys.executable,
+            "tools/onnx_semantic_matrix.py",
+            "--check",
+            "--write",
+            "--json",
+            str(json_path),
+            "--markdown",
+            str(md_path),
+            "--constraints",
+            str(constraints_path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res_mutex.returncode == 2
+    assert not json_path.exists()
+    assert not md_path.exists()
+
+    # Missing files on --check -> fail with 0 writes (does not even create files)
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--check",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 1
+    )
+    assert not json_path.exists()
+    assert not md_path.exists()
+
+    # Explicit --write creates synced baseline under locked onnx==1.21.0
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--write",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 0
+    )
+    assert json_path.is_file()
+    assert md_path.is_file()
+
+    # Record mtime + sha256; force older mtime to catch ANY rewrite on --check!
+    old_ts = 1700000000
+    os.utime(json_path, (old_ts, old_ts))
+    os.utime(md_path, (old_ts, old_ts))
+    json_sha = _sha256_file(json_path)
+    md_sha = _sha256_file(md_path)
+
+    # 1. Valid synced baseline -> --check exits 0 with 0 disk writes
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--check",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 0
+    )
+    assert int(json_path.stat().st_mtime) == old_ts
+    assert int(md_path.stat().st_mtime) == old_ts
+    assert _sha256_file(json_path) == json_sha
+    assert _sha256_file(md_path) == md_sha
+
+    # 2. Markdown-only 1-line drift -> --check fails with 0 disk writes
+    orig_md = md_path.read_text(encoding="utf-8")
+    drifted_md = orig_md.replace("`Abs` | 13", "`Abs` | 99", 1)
+    assert drifted_md != orig_md
+    md_path.write_text(drifted_md, encoding="utf-8")
+    os.utime(md_path, (old_ts, old_ts))
+    drifted_md_sha = _sha256_file(md_path)
+
+    _p, md_failures = onnx_semantic_matrix.check_matrix_files(
+        json_path, md_path, constraints_path=constraints_path
+    )
+    assert any("Markdown report is stale or drifted" in msg for msg in md_failures)
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--check",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 1
+    )
+    assert int(md_path.stat().st_mtime) == old_ts
+    assert _sha256_file(md_path) == drifted_md_sha
+    md_path.write_text(orig_md, encoding="utf-8")
+    os.utime(md_path, (old_ts, old_ts))
+
+    # 3. Tampered JSON (op count / since_version) -> --check fails with specific reason & 0 disk writes
+    import json
+
+    orig_json_text = json_path.read_text(encoding="utf-8")
+    tampered = json.loads(orig_json_text)
+    tampered["official_onnx_latest_count"] = 203
+    tampered["rows"][0]["since_version"] = 28
+    json_path.write_text(json.dumps(tampered, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.utime(json_path, (old_ts, old_ts))
+    tampered_sha = _sha256_file(json_path)
+
+    _p, json_failures = onnx_semantic_matrix.check_matrix_files(
+        json_path, md_path, constraints_path=constraints_path
+    )
+    assert any("JSON report is stale" in msg and "203" in msg for msg in json_failures)
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--check",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 1
+    )
+    assert int(json_path.stat().st_mtime) == old_ts
+    assert _sha256_file(json_path) == tampered_sha
+    json_path.write_text(orig_json_text, encoding="utf-8")
+    os.utime(json_path, (old_ts, old_ts))
+
+    # 4. Wrong ONNX environment (non-1.21.0) -> BOTH --check and --write MUST fail with 0 disk writes!
+    monkeypatch.setattr(onnx_semantic_matrix, "installed_onnx_version", lambda: ("1.22.0", None))
+    _p, env_failures = onnx_semantic_matrix.check_matrix_files(
+        json_path, md_path, constraints_path=constraints_path
+    )
+    assert any("onnx==1.22.0" in msg and "onnx==1.21.0" in msg for msg in env_failures)
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--check",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 1
+    )
+    assert (
+        onnx_semantic_matrix.main(
+            [
+                "--write",
+                "--json",
+                str(json_path),
+                "--markdown",
+                str(md_path),
+                "--constraints",
+                str(constraints_path),
+            ]
+        )
+        == 1
+    )
+    assert int(json_path.stat().st_mtime) == old_ts
+    assert int(md_path.stat().st_mtime) == old_ts
+    assert _sha256_file(json_path) == json_sha
+    assert _sha256_file(md_path) == md_sha
+
+
+def test_bug12_quality_gate_not_reduced_to_file_equality(tmp_path, monkeypatch):
+    import json
+
+    # Even if stored JSON+MD exactly match current output, weak rows MUST still fail --check!
+    monkeypatch.setattr(onnx_semantic_matrix, "audit", lambda: ([], {"operator_class_count": 0}))
+    monkeypatch.setattr(
+        onnx_semantic_matrix,
+        "parse_latest_official_schema_details",
+        lambda: ({"NEWOP": {"op_type": "NewOp", "since_version": 1, "deprecated": False}}, None),
+    )
+    monkeypatch.setattr(onnx_semantic_matrix, "parse_import_supported_raw_ops", lambda: set())
+    monkeypatch.setattr(onnx_semantic_matrix, "parse_import_supported_ops", lambda: set())
+    monkeypatch.setattr(onnx_semantic_matrix, "installed_onnx_version", lambda: ("1.21.0", None))
+
+    constraints_path = tmp_path / "constraints.txt"
+    constraints_path.write_text("onnx==1.21.0\n", encoding="utf-8")
+    payload, raw_failures = onnx_semantic_matrix.build_matrix(constraints_path=constraints_path)
+    json_path = tmp_path / "weak.json"
+    md_path = tmp_path / "weak.md"
+    json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    md_path.write_text(onnx_semantic_matrix.render_markdown(payload, raw_failures), encoding="utf-8")
+
+    _p, failures = onnx_semantic_matrix.check_matrix_files(
+        json_path, md_path, constraints_path=constraints_path
+    )
+    assert any("weak rows" in msg for msg in failures)
+    assert any("deprecated aliases" in msg for msg in failures)
+
+
+def test_bug12_repo_baseline_matches_locked_onnx_1_21_0_and_preserves_provenance():
+    import json
+
+    payload, failures = onnx_semantic_matrix.check_matrix_files()
+    assert failures == []
+    assert payload["onnx_version"] == "1.21.0"
+    assert payload["locked_onnx_version"] == "1.21.0"
+    assert payload["onnx_max_opset"] == 26
+    assert payload["official_onnx_latest_count"] == 200
+    assert payload["static_covered_count"] == 200
+    assert payload["missing_or_weak_count"] == 0
+    assert payload["deprecated_alias_count"] == 2
+
+    stored = json.loads(onnx_semantic_matrix.DEFAULT_JSON.read_text(encoding="utf-8"))
+    prov = stored["historical_snapshot_provenance"]
+    assert prov["official_onnx_latest_count"] == 203
+    assert prov["onnx_max_opset"] == 28
+    assert {item["op_type"] for item in prov["removed_under_locked_onnx_1_21_0"]} == {
+        "CausalConvWithState",
+        "LinearAttention",
+        "SwiGLU",
+    }
+    md_text = onnx_semantic_matrix.DEFAULT_MARKDOWN.read_text(encoding="utf-8")
+    assert "Historical Snapshot Provenance" in md_text
+    assert "`203`" in md_text
+    assert "`28`" in md_text

@@ -401,11 +401,11 @@ def classify(
     if not c_runtime_functions and class_name not in PYTHON_ORCHESTRATION_RUNTIME:
         return "仅 Python 实现（待迁移至 C 后端）", tuple(notes)
     if numerical_planned and cuda_verified:
-        return "已通过数值验证", tuple(notes)
+        return "已接入数值与CUDA计划（静态）", tuple(notes)
     if cuda_verified and not numerical_planned:
         return "待接入数值计划", tuple(notes)
     if class_name in PYTEST_SEMANTIC_COVERAGE:
-        return "已通过 pytest 语义验证", tuple(notes)
+        return "已有 pytest 语义用例（静态）", tuple(notes)
     return "已实现未数值验证", tuple(notes)
 
 
