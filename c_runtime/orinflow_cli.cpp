@@ -13,18 +13,42 @@
 
 namespace {
 
-static const char* dtype_label(int dt) {
-    switch (dt) {
-        case 1: return "int8";
-        case 2: return "uint8";
-        case 3: return "float16";
-        case 4: return "float32";
-        case 5: return "int32";
-        case 10: return "float64";
-        case 11: return "int64";
-        case 16: return "bfloat16";
-        default: return "other";
+// Indexed by DataType in tensor_ops/tensor_ops.h (0..24, matching nn.DTYPE_MAP); do not renumber.
+static constexpr const char* kDtypeLabels[] = {
+    "float8_e4m3",
+    "float8_e5m2",
+    "float16",
+    "bfloat16",
+    "float32",
+    "float64",
+    "int4",
+    "int8",
+    "uint8",
+    "int16",
+    "int32",
+    "int64",
+    "uint16",
+    "uint32",
+    "uint64",
+    "bool",
+    "complex64",
+    "complex128",
+    "float8_e4m3fnuz",
+    "float8_e5m2fnuz",
+    "uint4",
+    "int2",
+    "uint2",
+    "float4_e2m1",
+    "float8_e8m0",
+};
+static_assert(sizeof(kDtypeLabels) / sizeof(kDtypeLabels[0]) == 25, "kDtypeLabels must cover DataType 0..24");
+
+static std::string dtype_label(int dt) {
+    constexpr int kNumDtypes = static_cast<int>(sizeof(kDtypeLabels) / sizeof(kDtypeLabels[0]));
+    if (dt >= 0 && dt < kNumDtypes) {
+        return kDtypeLabels[dt];
     }
+    return "unknown(" + std::to_string(dt) + ")";
 }
 
 static int cmd_version(int argc, char** argv) {
@@ -90,11 +114,11 @@ static int cmd_inspect(int argc, char** argv) {
                 plan_path.c_str(), sess.num_steps(), sess.arena_bytes(), kv_tok, sess.is_mmapped() ? "yes" : "no");
     for (int i = 0; i < sess.num_inputs(); ++i) {
         auto ti = sess.input_info(i);
-        std::printf("  Input[%d] %s (%s, %zu B)\n", i, ti.name.c_str(), dtype_label(ti.dtype), ti.nbytes);
+        std::printf("  Input[%d] %s (%s, %zu B)\n", i, ti.name.c_str(), dtype_label(ti.dtype).c_str(), ti.nbytes);
     }
     for (int o = 0; o < sess.num_outputs(); ++o) {
         auto ti = sess.output_info(o);
-        std::printf("  Output[%d] %s (%s, %zu B)\n", o, ti.name.c_str(), dtype_label(ti.dtype), ti.nbytes);
+        std::printf("  Output[%d] %s (%s, %zu B)\n", o, ti.name.c_str(), dtype_label(ti.dtype).c_str(), ti.nbytes);
     }
     return 0;
 }
