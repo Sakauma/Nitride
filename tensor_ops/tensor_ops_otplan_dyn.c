@@ -1,5 +1,6 @@
 #include "internal/otplan_ctx.h"
 #include "internal/otplan_dyn_shape.h"
+#include "internal/otplan_exec_helpers.h"
 
 void otplan_setup_inplace_kv_aliases(OTPlanContext* ctx) {
     if (!ctx || ctx->num_state_bindings == 0) return;
@@ -192,6 +193,10 @@ int otplan_reset_state(void* handle) {
     return 1;
 }
 
+int otplan_dynamic_query_is_readonly(void) {
+    return 1;
+}
+
 int otplan_execute_dynamic(
     void* handle,
     const void* const* input_buffers,
@@ -204,29 +209,48 @@ int otplan_execute_dynamic(
 ) {
     OTPlanContext* ctx = (OTPlanContext*)handle;
     if (!ctx) return 0;
-    if (ctx->is_hibernated && !otplan_wake(ctx, 1)) return 0;
     if (ctx->num_inputs > 0 && (!input_buffers || !input_ndims || !input_shapes)) return 0;
+
+    OTPlanProbeStateDesc st_stack[64];
+    OTPlanProbeStateDesc* st_descs = st_stack;
+    if (ctx->num_state_bindings > 64U) {
+        st_descs = (OTPlanProbeStateDesc*)malloc((size_t)ctx->num_state_bindings * sizeof(OTPlanProbeStateDesc));
+        if (!st_descs) return 0;
+    }
+    for (uint32_t i = 0; i < ctx->num_state_bindings; ++i) {
+        st_descs[i].past_slot = ctx->states[i].past_slot;
+        st_descs[i].kind = ctx->states[i].kind;
+        st_descs[i].cap_bytes = ctx->states[i].cap_bytes;
+    }
+    int pv = otplan_probe_and_validate_dynamic(
+        ctx->num_slots, ctx->num_steps, ctx->num_inputs, ctx->num_outputs,
+        ctx->slots, ctx->shapes_pool, ctx->init_ndims, ctx->init_sizes, ctx->init_shapes,
+        ctx->slot_kinds, ctx->slot_caps, ctx->steps, ctx->input_slots, ctx->output_slots,
+        ctx->num_state_bindings, ctx->num_state_bindings > 0 ? st_descs : NULL,
+        ctx->is_hibernated, ctx->cur_state_seq,
+        input_buffers, input_ndims, input_shapes,
+        output_buffers, output_ndims, output_shapes, output_nbytes, NULL
+    );
+    if (st_descs != st_stack) free(st_descs);
+    if (pv == 0) return 0;
+    if (pv == 2) return 1;
+
+    if (ctx->is_hibernated && !otplan_wake(ctx, 1)) return 0;
     ctx->shapes_dirty = 1;
 
     for (uint32_t i = 0; i < ctx->num_inputs; ++i) {
         int s = ctx->input_slots[i];
         int nd = input_ndims[i];
-        if (nd < 0 || nd > 8 || (nd > 0 && !input_shapes[i])) return 0;
         size_t cnt = 1;
-        for (int d = 0; d < nd; ++d) {
-            if (input_shapes[i][d] < 0) return 0;
-            cnt *= (size_t)input_shapes[i][d];
-        }
+        for (int d = 0; d < nd; ++d) cnt *= (size_t)input_shapes[i][d];
         size_t nb = cnt * otplan_dt_itemsize(ctx->slots[s].dtype);
-        if (nb > ctx->slot_caps[s]) return 0;
-        if (nb > 0 && !input_buffers[i]) return 0;
         for (int d = 0; d < nd; ++d) ctx->slots[s].shape[d] = input_shapes[i][d];
         ctx->slots[s].ndim = nd;
         ctx->slots[s].size = cnt;
         ctx->slots[s].data = (nb > 0) ? (void*)input_buffers[i] : (void*)&ctx->dummy_word;
     }
 
-    otplan_prepare_step_states(ctx, 0);
+    if (!otplan_prepare_step_states(ctx, 0)) return 0;
     if (!otplan_propagate_dynamic_shapes(
             ctx->slots, ctx->slot_kinds, ctx->slot_caps,
             (int)ctx->num_slots, ctx->steps, (int)ctx->num_steps)) {
@@ -241,14 +265,6 @@ int otplan_execute_dynamic(
             for (int d = 0; d < ctx->slots[s].ndim; ++d) output_shapes[o][d] = ctx->slots[s].shape[d];
         }
         if (output_nbytes) output_nbytes[o] = nb;
-    }
-
-    if (!output_buffers) return 1;
-
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        size_t nb = ctx->slots[s].size * otplan_dt_itemsize(ctx->slots[s].dtype);
-        if (nb > 0 && !output_buffers[o]) return 0;
         if (ctx->slot_kinds[s] != OTPLAN_STORAGE_CONSTANT_BLOB) {
             ctx->slots[s].data = (nb > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
         }

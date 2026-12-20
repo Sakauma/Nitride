@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "internal/otplan_ctx.h"
+#include "internal/otplan_exec_helpers.h"
 
 static void* otplan_aligned_alloc64(size_t nbytes) {
     size_t sz = (nbytes > 0) ? ((nbytes + 63U) & ~(size_t)63U) : 64U;
@@ -288,18 +289,15 @@ int otplan_output_meta(const void* h, int idx, int* dt, int* nd, int* shp, size_
 int otplan_execute(void* handle, const void* const* input_buffers, void* const* output_buffers) {
     OTPlanContext* ctx = (OTPlanContext*)handle;
     if (!ctx) return 0;
+    if (!otplan_validate_static_io_buffers(ctx->num_inputs, ctx->inputs, input_buffers, ctx->num_outputs, ctx->outputs, output_buffers)) return 0;
     if (ctx->is_hibernated && !otplan_wake(ctx, 1)) return 0;
-    if (ctx->num_inputs > 0 && !input_buffers) return 0;
-    if (ctx->num_outputs > 0 && !output_buffers) return 0;
 
     for (uint32_t i = 0; i < ctx->num_inputs; ++i) {
         int s = ctx->input_slots[i];
-        if (ctx->inputs[i].nbytes > 0 && !input_buffers[i]) return 0;
         ctx->slots[s].data = (ctx->inputs[i].nbytes > 0) ? (void*)input_buffers[i] : (void*)&ctx->dummy_word;
     }
     for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
         int s = ctx->output_slots[o];
-        if (ctx->outputs[o].nbytes > 0 && !output_buffers[o]) return 0;
         if (ctx->slot_kinds[s] != OTPLAN_STORAGE_CONSTANT_BLOB) {
             ctx->slots[s].data = (ctx->outputs[o].nbytes > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
         }

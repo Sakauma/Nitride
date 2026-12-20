@@ -39,6 +39,27 @@ def _pack_fixed_name(name: str) -> bytes:
     return raw + b"\x00" * (64 - len(raw))
 
 
+def _read_otplan_header_flags(plan_source: str | Path | bytes) -> int:
+    try:
+        if isinstance(plan_source, (bytes, bytearray, memoryview)):
+            hdr = bytes(plan_source[:16])
+        else:
+            with Path(plan_source).expanduser().resolve().open("rb") as f:
+                hdr = f.read(16)
+        if len(hdr) >= 16 and hdr[:8] == OTPLAN_MAGIC:
+            _, flags = struct.unpack_from("<2I", hdr, 8)
+            return int(flags)
+    except Exception:
+        pass
+    return 0
+
+
+def _ptr_ranges_overlap(a0: int, na: int, b0: int, nb: int) -> bool:
+    if na <= 0 or nb <= 0 or a0 == 0 or b0 == 0:
+        return False
+    return a0 < (b0 + nb) and b0 < (a0 + na)
+
+
 def serialize_arena_plan_to_otplan(
     plan: CGraphArenaPlan,
     input_names: list[str],
@@ -356,6 +377,9 @@ def _configure_otplan_c_abi(lib):
     if hasattr(lib, "otplan_set_trt_shim_path"):
         lib.otplan_set_trt_shim_path.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
         lib.otplan_set_trt_shim_path.restype = None
+    if hasattr(lib, "otplan_dynamic_query_is_readonly"):
+        lib.otplan_dynamic_query_is_readonly.argtypes = []
+        lib.otplan_dynamic_query_is_readonly.restype = ctypes.c_int
     if hasattr(lib, "otplan_execute_dynamic"):
         lib.otplan_execute_dynamic.argtypes = [
             ctypes.c_void_p,
@@ -536,6 +560,7 @@ class OTPlanSession:
         self._lib = _configure_otplan_c_abi(raw_lib)
         self.device = canonical
         self._handle = None
+        self._plan_flags = _read_otplan_header_flags(plan_source)
 
         if isinstance(plan_source, (bytes, bytearray, memoryview)):
             raw = bytes(plan_source)
@@ -598,6 +623,7 @@ class OTPlanSession:
         inst._lib = self._lib
         inst.device = self.device
         inst._handle = ch
+        inst._plan_flags = getattr(self, "_plan_flags", 0)
         inst._parent_keepalive = self
         inst._attached_lora = getattr(self, "_attached_lora", None)
         inst.num_inputs = self.num_inputs
@@ -991,28 +1017,151 @@ class OTPlanSession:
         except Exception:
             pass
 
-    def run_dynamic(self, *inputs):
+    @property
+    def _has_state_bindings(self) -> bool:
+        return bool(
+            ((getattr(self, "_plan_flags", 0) & 0x2) != 0)
+            or (self.kv_bytes_per_token > 0)
+            or (self.recurrent_state_bytes > 0)
+        )
+
+    def _supports_readonly_dynamic_query(self) -> bool:
+        fn = getattr(self._lib, "otplan_dynamic_query_is_readonly", None)
+        if fn is None:
+            return False
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+
+    def _unpack_and_validate_out_buffers_structure(self, out_buffers) -> list[tuple[object, np.ndarray]]:
+        if self.num_outputs == 0:
+            if not isinstance(out_buffers, (list, tuple)) or len(out_buffers) != 0:
+                raise ValueError(f"OTPlanSession expects 0 output buffers, got {out_buffers!r}")
+            return []
+        if self.num_outputs == 1:
+            if isinstance(out_buffers, (list, tuple)):
+                if len(out_buffers) != 1:
+                    raise ValueError(f"OTPlanSession expects 1 output buffer, got {len(out_buffers)}")
+                supplied_list = list(out_buffers)
+            else:
+                supplied_list = [out_buffers]
+        else:
+            if not isinstance(out_buffers, (list, tuple)) or len(out_buffers) != self.num_outputs:
+                got = len(out_buffers) if isinstance(out_buffers, (list, tuple)) else type(out_buffers).__name__
+                raise ValueError(
+                    f"OTPlanSession expects a sequence of {self.num_outputs} output buffers, got {got}"
+                )
+            supplied_list = list(out_buffers)
+
+        parsed: list[tuple[object, np.ndarray]] = []
+        for idx, (supplied, spec) in enumerate(zip(supplied_list, self.output_specs)):
+            if isinstance(supplied, Tensor):
+                if supplied.dtype != spec["dtype"]:
+                    raise ValueError(
+                        f"Output buffer {idx} ({spec['name']!r}) logical Tensor dtype {supplied.dtype!r} "
+                        f"!= expected {spec['dtype']!r}"
+                    )
+                arr = supplied.data
+            else:
+                arr = supplied
+            if not isinstance(arr, np.ndarray):
+                raise ValueError(
+                    f"Output buffer {idx} ({spec['name']!r}) must be a numpy.ndarray or Tensor, got {type(arr).__name__}"
+                )
+            expected_np_dt = np.dtype(DTYPE_TO_NUMPY[spec["dtype"]])
+            if arr.dtype != expected_np_dt:
+                raise ValueError(
+                    f"Output buffer {idx} ({spec['name']!r}) storage dtype {arr.dtype} "
+                    f"!= expected {expected_np_dt} for logical dtype {spec['dtype']!r}"
+                )
+            if not arr.flags["C_CONTIGUOUS"]:
+                raise ValueError(f"Output buffer {idx} ({spec['name']!r}) must be C-contiguous")
+            if not arr.flags["WRITEABLE"]:
+                raise ValueError(f"Output buffer {idx} ({spec['name']!r}) must be writeable")
+            parsed.append((supplied, arr))
+        return parsed
+
+    def _validate_out_buffers_specs_and_overlap(
+        self,
+        parsed_outs: list[tuple[object, np.ndarray]],
+        expected_shapes: list[tuple[int, ...]],
+        expected_nbytes: list[int],
+        raw_inputs: list[np.ndarray],
+        norm_arrays: list[np.ndarray],
+    ) -> None:
+        for idx, ((supplied, arr), exp_shape, exp_nb, spec) in enumerate(
+            zip(parsed_outs, expected_shapes, expected_nbytes, self.output_specs)
+        ):
+            got_shape = tuple(int(d) for d in arr.shape)
+            if got_shape != exp_shape:
+                raise ValueError(
+                    f"Output buffer {idx} ({spec['name']!r}) shape {got_shape} != expected {exp_shape}"
+                )
+            if isinstance(supplied, Tensor):
+                t_shape = tuple(int(d) for d in supplied.size)
+                if t_shape != exp_shape:
+                    raise ValueError(
+                        f"Output buffer {idx} ({spec['name']!r}) Tensor.size {t_shape} != expected {exp_shape}"
+                    )
+            if int(arr.nbytes) < int(exp_nb):
+                raise ValueError(
+                    f"Output buffer {idx} ({spec['name']!r}) nbytes {arr.nbytes} < expected {exp_nb}"
+                )
+
+        out_ranges: list[tuple[int, int, np.ndarray]] = []
+        for idx, ((_, arr), exp_nb, spec) in enumerate(zip(parsed_outs, expected_nbytes, self.output_specs)):
+            nb = int(exp_nb)
+            if nb <= 0 or arr.nbytes <= 0:
+                out_ranges.append((0, 0, arr))
+                continue
+            out_addr = int(arr.ctypes.data)
+            for in_idx, raw in enumerate(raw_inputs):
+                if isinstance(raw, np.ndarray) and raw.nbytes > 0 and np.shares_memory(arr, raw):
+                    raise ValueError(f"Output buffer {idx} ({spec['name']!r}) aliases raw input {in_idx}")
+            for in_idx, norm in enumerate(norm_arrays):
+                if isinstance(norm, np.ndarray) and norm.nbytes > 0:
+                    if _ptr_ranges_overlap(out_addr, nb, int(norm.ctypes.data), int(norm.nbytes)):
+                        raise ValueError(f"Output buffer {idx} ({spec['name']!r}) overlaps normalized input {in_idx}")
+            for prev_idx, (prev_addr, prev_nb, prev_arr) in enumerate(out_ranges):
+                if prev_nb > 0:
+                    if _ptr_ranges_overlap(out_addr, nb, prev_addr, prev_nb) or np.shares_memory(arr, prev_arr):
+                        raise ValueError(
+                            f"Output buffer {idx} ({spec['name']!r}) overlaps output buffer {prev_idx}"
+                        )
+            out_ranges.append((out_addr, nb, arr))
+
+    def _run_dynamic_impl(
+        self,
+        norm_arrays: list[np.ndarray],
+        raw_inputs: list[np.ndarray],
+        *,
+        out_buffers=None,
+    ):
         if not self._handle:
             raise RuntimeError("OTPlanSession is closed")
-        if len(inputs) != self.num_inputs:
-            raise ValueError(f"OTPlanSession expects {self.num_inputs} inputs, got {len(inputs)}")
         if not hasattr(self._lib, "otplan_execute_dynamic"):
             raise RuntimeError("Backend does not support otplan_execute_dynamic")
 
+        parsed_outs = None
+        if out_buffers is not None:
+            if not self._supports_readonly_dynamic_query():
+                raise RuntimeError(
+                    "Backend does not confirm read-only dynamic shape query capability for preallocated out_buffers"
+                )
+            parsed_outs = self._unpack_and_validate_out_buffers_structure(out_buffers)
+
         dummy_addr = ctypes.addressof(self._dummy)
-        keepalive = []
+        keepalive = list(norm_arrays)
         n_in = max(1, self.num_inputs)
         n_out = max(1, self.num_outputs)
         in_ndims = (ctypes.c_int * n_in)()
         in_shp_arrs = [(ctypes.c_int * 8)() for _ in range(n_in)]
         in_shp_ptrs = (ctypes.POINTER(ctypes.c_int) * n_in)()
 
-        for idx, (val, spec) in enumerate(zip(inputs, self.input_specs)):
-            raw = val.data if isinstance(val, Tensor) else np.asarray(val)
-            arr = normalize_onnx_array_to_storage(raw, spec["dtype"])
+        for idx, (arr, spec) in enumerate(zip(norm_arrays, self.input_specs)):
             if arr.ndim > 8:
                 raise ValueError(f"Input {spec['name']!r} rank {arr.ndim} > 8")
-            keepalive.append(arr)
             self._in_ptrs[idx] = int(arr.ctypes.data) if arr.nbytes > 0 else dummy_addr
             in_ndims[idx] = int(arr.ndim)
             for d, sv in enumerate(arr.shape):
@@ -1040,15 +1189,30 @@ class OTPlanSession:
         if not ok_q:
             raise RuntimeError("Native otplan_execute_dynamic shape propagation failed (check high-water capacity)")
 
+        expected_shapes = [
+            tuple(int(out_shp_arrs[idx][d]) for d in range(int(out_ndims[idx])))
+            for idx in range(self.num_outputs)
+        ]
+        expected_nbytes = [int(out_nbytes[idx]) for idx in range(self.num_outputs)]
+
         out_tensors = []
-        for idx, spec in enumerate(self.output_specs):
-            nd = int(out_ndims[idx])
-            dyn_shape = tuple(int(out_shp_arrs[idx][d]) for d in range(nd))
-            np_dt = DTYPE_TO_NUMPY[spec["dtype"]]
-            out_arr = np.empty(dyn_shape, dtype=np_dt)
-            keepalive.append(out_arr)
-            self._out_ptrs[idx] = int(out_arr.ctypes.data) if out_arr.nbytes > 0 else dummy_addr
-            out_tensors.append(Tensor(*dyn_shape, dtype=spec["dtype"], data=out_arr))
+        if parsed_outs is not None:
+            self._validate_out_buffers_specs_and_overlap(
+                parsed_outs, expected_shapes, expected_nbytes, raw_inputs, norm_arrays
+            )
+            for idx, ((_, out_arr), dyn_shape, exp_nb, spec) in enumerate(
+                zip(parsed_outs, expected_shapes, expected_nbytes, self.output_specs)
+            ):
+                keepalive.append(out_arr)
+                self._out_ptrs[idx] = int(out_arr.ctypes.data) if exp_nb > 0 else dummy_addr
+                out_tensors.append(Tensor(*dyn_shape, dtype=spec["dtype"], data=out_arr))
+        else:
+            for idx, (dyn_shape, spec) in enumerate(zip(expected_shapes, self.output_specs)):
+                np_dt = DTYPE_TO_NUMPY[spec["dtype"]]
+                out_arr = np.empty(dyn_shape, dtype=np_dt)
+                keepalive.append(out_arr)
+                self._out_ptrs[idx] = int(out_arr.ctypes.data) if out_arr.nbytes > 0 else dummy_addr
+                out_tensors.append(Tensor(*dyn_shape, dtype=spec["dtype"], data=out_arr))
 
         ok_e = self._lib.otplan_execute_dynamic(
             self._handle,
@@ -1062,7 +1226,23 @@ class OTPlanSession:
         )
         if not ok_e:
             raise RuntimeError("Native otplan_execute_dynamic execution failed")
+        if not out_tensors:
+            return ()
         return out_tensors[0] if len(out_tensors) == 1 else tuple(out_tensors)
+
+    def run_dynamic(self, *inputs, out_buffers=None):
+        if not self._handle:
+            raise RuntimeError("OTPlanSession is closed")
+        if len(inputs) != self.num_inputs:
+            raise ValueError(f"OTPlanSession expects {self.num_inputs} inputs, got {len(inputs)}")
+        raw_inputs = []
+        norm_arrays = []
+        for val, spec in zip(inputs, self.input_specs):
+            raw = np.asarray(val.data) if isinstance(val, Tensor) else np.asarray(val)
+            raw_inputs.append(raw)
+            arr = normalize_onnx_array_to_storage(raw, spec["dtype"])
+            norm_arrays.append(arr)
+        return self._run_dynamic_impl(norm_arrays, raw_inputs, out_buffers=out_buffers)
 
     def run(self, *inputs, out_buffers=None):
         if not self._handle:
@@ -1070,10 +1250,12 @@ class OTPlanSession:
         if len(inputs) != self.num_inputs:
             raise ValueError(f"OTPlanSession expects {self.num_inputs} inputs, got {len(inputs)}")
 
+        raw_inputs = []
         norm_arrays = []
         needs_dynamic = False
         for val, spec in zip(inputs, self.input_specs):
-            raw = val.data if isinstance(val, Tensor) else np.asarray(val)
+            raw = np.asarray(val.data) if isinstance(val, Tensor) else np.asarray(val)
+            raw_inputs.append(raw)
             if isinstance(raw, np.ndarray) and raw.flags["C_CONTIGUOUS"] and raw.dtype == np.dtype(DTYPE_TO_NUMPY[spec["dtype"]]):
                 arr = raw
             else:
@@ -1082,8 +1264,8 @@ class OTPlanSession:
                 needs_dynamic = True
             norm_arrays.append(arr)
 
-        if (needs_dynamic or self.kv_bytes_per_token > 0 or self.recurrent_state_bytes > 0) and out_buffers is None:
-            return self.run_dynamic(*norm_arrays)
+        if needs_dynamic or self._has_state_bindings:
+            return self._run_dynamic_impl(norm_arrays, raw_inputs, out_buffers=out_buffers)
 
         dummy_addr = ctypes.addressof(self._dummy)
         for idx, arr in enumerate(norm_arrays):
@@ -1091,20 +1273,30 @@ class OTPlanSession:
 
         out_tensors = []
         keepalive_outs = []
-        for idx, spec in enumerate(self.output_specs):
-            np_dt = DTYPE_TO_NUMPY[spec["dtype"]]
-            if out_buffers is not None:
-                supplied = out_buffers[idx] if isinstance(out_buffers, (list, tuple)) else out_buffers
-                out_arr = supplied.data if isinstance(supplied, Tensor) else supplied
-            else:
+        if out_buffers is not None:
+            parsed_outs = self._unpack_and_validate_out_buffers_structure(out_buffers)
+            expected_shapes = [spec["shape"] for spec in self.output_specs]
+            expected_nbytes = [int(spec["nbytes"]) for spec in self.output_specs]
+            self._validate_out_buffers_specs_and_overlap(
+                parsed_outs, expected_shapes, expected_nbytes, raw_inputs, norm_arrays
+            )
+            for idx, ((_, out_arr), spec) in enumerate(zip(parsed_outs, self.output_specs)):
+                keepalive_outs.append(out_arr)
+                self._out_ptrs[idx] = int(out_arr.ctypes.data) if out_arr.nbytes > 0 else dummy_addr
+                out_tensors.append(Tensor(*spec["shape"], dtype=spec["dtype"], data=out_arr))
+        else:
+            for idx, spec in enumerate(self.output_specs):
+                np_dt = DTYPE_TO_NUMPY[spec["dtype"]]
                 out_arr = np.empty(spec["shape"], dtype=np_dt)
-            keepalive_outs.append(out_arr)
-            self._out_ptrs[idx] = int(out_arr.ctypes.data) if out_arr.nbytes > 0 else dummy_addr
-            out_tensors.append(Tensor(*out_arr.shape, dtype=spec["dtype"], data=out_arr))
+                keepalive_outs.append(out_arr)
+                self._out_ptrs[idx] = int(out_arr.ctypes.data) if out_arr.nbytes > 0 else dummy_addr
+                out_tensors.append(Tensor(*spec["shape"], dtype=spec["dtype"], data=out_arr))
 
         ok = self._lib.otplan_execute(self._handle, self._in_ptrs, self._out_ptrs)
         if not ok:
             raise RuntimeError("Native C otplan_execute returned failure")
+        if not out_tensors:
+            return ()
         return out_tensors[0] if len(out_tensors) == 1 else tuple(out_tensors)
 
 
