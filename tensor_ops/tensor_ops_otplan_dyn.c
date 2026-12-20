@@ -257,29 +257,7 @@ int otplan_execute_dynamic(
         return 0;
     }
 
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        size_t nb = ctx->slots[s].size * otplan_dt_itemsize(ctx->slots[s].dtype);
-        if (output_ndims) output_ndims[o] = ctx->slots[s].ndim;
-        if (output_shapes && output_shapes[o]) {
-            for (int d = 0; d < ctx->slots[s].ndim; ++d) output_shapes[o][d] = ctx->slots[s].shape[d];
-        }
-        if (output_nbytes) output_nbytes[o] = nb;
-        if (ctx->slot_kinds[s] != OTPLAN_STORAGE_CONSTANT_BLOB) {
-            ctx->slots[s].data = (nb > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
-        }
-    }
-
-    int ok = otplan_run_graph_with_hooks(ctx);
-    if (!ok) return 0;
-    otplan_commit_step_states(ctx);
-
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        size_t nb = ctx->slots[s].size * otplan_dt_itemsize(ctx->slots[s].dtype);
-        if (ctx->slot_kinds[s] == OTPLAN_STORAGE_CONSTANT_BLOB && nb > 0) {
-            memcpy(output_buffers[o], ctx->slots[s].data, nb);
-        }
-    }
-    return 1;
+    return otplan_cpu_run_outputs_and_commit(
+        ctx, output_buffers, 0, output_ndims, output_shapes, output_nbytes
+    );
 }

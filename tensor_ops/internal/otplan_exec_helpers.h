@@ -421,4 +421,262 @@ static inline int otplan_probe_and_validate_dynamic(
     return io_ok ? 1 : 0;
 }
 
+/* ============================================================================
+ * BUG-03: 5-category output slot classification, old-state pre-run snapshot,
+ * and post-run / pre-commit output materialization helpers.
+ * ============================================================================ */
+
+enum {
+    OTPLAN_OUT_KIND_DIRECT = 0, /* Cat 1: normal computed output (first appearance) -> zero-copy bind */
+    OTPLAN_OUT_KIND_INPUT  = 1, /* Cat 2: passthrough input slot -> never rebind; copy post-run, pre-commit */
+    OTPLAN_OUT_KIND_CONST  = 2, /* Cat 3: constant slot -> never rebind; copy post-run, pre-commit */
+    OTPLAN_OUT_KIND_DUP    = 3, /* Cat 4: duplicate output alias (o' < o) -> copy from output_buffers[o'] */
+    OTPLAN_OUT_KIND_STATE  = 4  /* Cat 5: old state past_slot -> snapshot pre-run; copy post-run, pre-commit */
+};
+
+typedef struct {
+    uint8_t kind;
+    int slot;
+    uint32_t first_out_idx;
+    size_t nbytes;
+    uint8_t* snap_buf;
+} OTPlanOutSlotEntry;
+
+typedef struct {
+    uint32_t num_outputs;
+    OTPlanOutSlotEntry stack_entries[32];
+    OTPlanOutSlotEntry* entries;
+} OTPlanOutSlotPlan;
+
+static inline int otplan_is_state_storage_kind(uint8_t kind) {
+    return (
+        kind == OTPLAN_STORAGE_PERSISTENT_STATE ||
+        kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ ||
+        kind == OTPLAN_STORAGE_AUTO_POS_IDS ||
+        kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV
+    ) ? 1 : 0;
+}
+
+static inline void otplan_free_output_plan(OTPlanOutSlotPlan* plan) {
+    if (!plan) return;
+    if (plan->entries) {
+        for (uint32_t o = 0; o < plan->num_outputs; ++o) {
+            if (plan->entries[o].snap_buf) {
+                free(plan->entries[o].snap_buf);
+                plan->entries[o].snap_buf = NULL;
+            }
+        }
+        if (plan->entries != plan->stack_entries) {
+            free(plan->entries);
+        }
+        plan->entries = NULL;
+    }
+    plan->num_outputs = 0;
+}
+
+static inline int otplan_classify_output_slots(
+    OTPlanOutSlotPlan* plan,
+    uint32_t num_slots,
+    uint32_t num_inputs,
+    const int* input_slots,
+    uint32_t num_outputs,
+    const int* output_slots,
+    const Tensor* slots,
+    const uint8_t* slot_kinds
+) {
+    if (!plan) return 0;
+    plan->num_outputs = 0;
+    plan->entries = NULL;
+    if (num_outputs == 0) return 1;
+    if (!output_slots || !slots || !slot_kinds) return 0;
+    if (num_inputs > 0 && !input_slots) return 0;
+
+    OTPlanOutSlotEntry* entries = plan->stack_entries;
+    if (num_outputs > 32U) {
+        entries = (OTPlanOutSlotEntry*)calloc((size_t)num_outputs, sizeof(OTPlanOutSlotEntry));
+        if (!entries) return 0;
+    } else {
+        memset(entries, 0, (size_t)num_outputs * sizeof(OTPlanOutSlotEntry));
+    }
+    plan->entries = entries;
+    plan->num_outputs = num_outputs;
+
+    for (uint32_t o = 0; o < num_outputs; ++o) {
+        int s = output_slots[o];
+        if (s < 0 || (uint32_t)s >= num_slots) {
+            otplan_free_output_plan(plan);
+            return 0;
+        }
+        OTPlanOutSlotEntry* e = &entries[o];
+        e->slot = s;
+        e->first_out_idx = o;
+        e->nbytes = slots[s].size * otplan_dt_itemsize(slots[s].dtype);
+        e->snap_buf = NULL;
+
+        int is_dup = 0;
+        for (uint32_t prev = 0; prev < o; ++prev) {
+            if (output_slots[prev] == s) {
+                e->kind = OTPLAN_OUT_KIND_DUP;
+                e->first_out_idx = prev;
+                is_dup = 1;
+                break;
+            }
+        }
+        if (is_dup) continue;
+
+        if (otplan_is_state_storage_kind(slot_kinds[s])) {
+            e->kind = OTPLAN_OUT_KIND_STATE;
+            continue;
+        }
+
+        int is_in = 0;
+        for (uint32_t i = 0; i < num_inputs; ++i) {
+            if (input_slots[i] == s) {
+                is_in = 1;
+                break;
+            }
+        }
+        if (is_in) {
+            e->kind = OTPLAN_OUT_KIND_INPUT;
+        } else if (slot_kinds[s] == OTPLAN_STORAGE_CONSTANT_BLOB) {
+            e->kind = OTPLAN_OUT_KIND_CONST;
+        } else {
+            e->kind = OTPLAN_OUT_KIND_DIRECT;
+        }
+    }
+    return 1;
+}
+
+static inline void otplan_copy_strided_kv_host(
+    uint8_t* dst,
+    const uint8_t* src,
+    const Tensor* t,
+    int stride_seq
+) {
+    if (!dst || !src || !t || t->ndim != 4 || !t->shape) return;
+    int B = t->shape[0];
+    int kvh = t->shape[1];
+    int cur_s = t->shape[2];
+    int dim = t->shape[3];
+    if (B <= 0 || kvh <= 0 || cur_s <= 0 || dim <= 0 || stride_seq < cur_s) return;
+    size_t tok_b = (size_t)dim * otplan_dt_itemsize(t->dtype);
+    size_t copy_b = (size_t)cur_s * tok_b;
+    size_t head_stride_b = (size_t)stride_seq * tok_b;
+    int bh_total = B * kvh;
+    for (int bh = 0; bh < bh_total; ++bh) {
+        memcpy(dst + (size_t)bh * copy_b, src + (size_t)bh * head_stride_b, copy_b);
+    }
+}
+
+static inline void otplan_finish_output_copies(
+    const OTPlanOutSlotPlan* plan,
+    const Tensor* slots,
+    void* const* output_buffers
+) {
+    if (!plan || !plan->entries || !output_buffers) return;
+    for (uint32_t o = 0; o < plan->num_outputs; ++o) {
+        const OTPlanOutSlotEntry* e = &plan->entries[o];
+        if (e->nbytes == 0) continue;
+        if (e->kind == OTPLAN_OUT_KIND_INPUT || e->kind == OTPLAN_OUT_KIND_CONST) {
+            if (slots && slots[e->slot].data) {
+                memcpy(output_buffers[o], slots[e->slot].data, e->nbytes);
+            }
+        } else if (e->kind == OTPLAN_OUT_KIND_STATE) {
+            if (e->snap_buf) {
+                memcpy(output_buffers[o], e->snap_buf, e->nbytes);
+            }
+        } else if (e->kind == OTPLAN_OUT_KIND_DUP) {
+            if (output_buffers[e->first_out_idx]) {
+                memcpy(output_buffers[o], output_buffers[e->first_out_idx], e->nbytes);
+            }
+        }
+    }
+}
+
+#ifdef TENSOR_OPS_INTERNAL_OTPLAN_CTX_H
+static inline int otplan_cpu_run_outputs_and_commit(
+    OTPlanContext* ctx,
+    void* const* output_buffers,
+    int check_static_cap,
+    int* output_ndims,
+    int* const* output_shapes,
+    size_t* output_nbytes
+) {
+    if (!ctx) return 0;
+    if (ctx->num_outputs > 0 && !output_buffers) return 0;
+
+    OTPlanOutSlotPlan plan;
+    if (!otplan_classify_output_slots(
+            &plan, ctx->num_slots, ctx->num_inputs, ctx->input_slots,
+            ctx->num_outputs, ctx->output_slots, ctx->slots, ctx->slot_kinds)) {
+        return 0;
+    }
+
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        OTPlanOutSlotEntry* e = &plan.entries[o];
+        if (check_static_cap && e->nbytes > (size_t)ctx->outputs[o].nbytes) {
+            otplan_free_output_plan(&plan);
+            return 0;
+        }
+        if (e->nbytes > 0 && !output_buffers[o]) {
+            otplan_free_output_plan(&plan);
+            return 0;
+        }
+        if (e->kind == OTPLAN_OUT_KIND_STATE && e->nbytes > 0) {
+            e->snap_buf = (uint8_t*)malloc(e->nbytes);
+            if (!e->snap_buf) {
+                otplan_free_output_plan(&plan);
+                return 0;
+            }
+            const OTPlanStateBinding* sb = NULL;
+            for (uint32_t si = 0; si < ctx->num_state_bindings; ++si) {
+                if (ctx->states[si].past_slot == e->slot) {
+                    sb = &ctx->states[si];
+                    break;
+                }
+            }
+            if (sb && sb->kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ && sb->in_place_alias &&
+                ctx->slots[e->slot].ndim == 4 && ctx->slots[e->slot].shape &&
+                sb->max_seq_len >= ctx->slots[e->slot].shape[2]) {
+                otplan_copy_strided_kv_host(e->snap_buf, sb->buf, &ctx->slots[e->slot], sb->max_seq_len);
+            } else if (ctx->slots[e->slot].data) {
+                memcpy(e->snap_buf, ctx->slots[e->slot].data, e->nbytes);
+            } else {
+                memset(e->snap_buf, 0, e->nbytes);
+            }
+        }
+    }
+
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        const OTPlanOutSlotEntry* e = &plan.entries[o];
+        if (e->kind == OTPLAN_OUT_KIND_DIRECT) {
+            ctx->slots[e->slot].data = (e->nbytes > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
+        }
+    }
+
+    int ok = otplan_run_graph_with_hooks(ctx);
+    if (!ok) {
+        otplan_free_output_plan(&plan);
+        return 0;
+    }
+
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        const OTPlanOutSlotEntry* e = &plan.entries[o];
+        const Tensor* t = &ctx->slots[e->slot];
+        if (output_ndims) output_ndims[o] = t->ndim;
+        if (output_shapes && output_shapes[o]) {
+            for (int d = 0; d < t->ndim && d < 8; ++d) {
+                output_shapes[o][d] = t->shape ? t->shape[d] : 0;
+            }
+        }
+        if (output_nbytes) output_nbytes[o] = e->nbytes;
+    }
+
+    otplan_finish_output_copies(&plan, ctx->slots, output_buffers);
+    otplan_commit_step_states(ctx);
+    otplan_free_output_plan(&plan);
+    return 1;
+}
+#endif
+
 #endif

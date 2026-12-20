@@ -296,23 +296,6 @@ int otplan_execute(void* handle, const void* const* input_buffers, void* const* 
         int s = ctx->input_slots[i];
         ctx->slots[s].data = (ctx->inputs[i].nbytes > 0) ? (void*)input_buffers[i] : (void*)&ctx->dummy_word;
     }
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        if (ctx->slot_kinds[s] != OTPLAN_STORAGE_CONSTANT_BLOB) {
-            ctx->slots[s].data = (ctx->outputs[o].nbytes > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
-        }
-    }
-
     if (!otplan_prepare_step_states(ctx, 1)) return 0;
-    int ok = otplan_run_graph_with_hooks(ctx);
-    if (!ok) return 0;
-    otplan_commit_step_states(ctx);
-
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        if (ctx->slot_kinds[s] == OTPLAN_STORAGE_CONSTANT_BLOB && ctx->outputs[o].nbytes > 0) {
-            memcpy(output_buffers[o], ctx->slots[s].data, (size_t)ctx->outputs[o].nbytes);
-        }
-    }
-    return 1;
+    return otplan_cpu_run_outputs_and_commit(ctx, output_buffers, 1, NULL, NULL, NULL);
 }
