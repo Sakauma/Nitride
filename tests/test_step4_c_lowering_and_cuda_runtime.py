@@ -23,6 +23,170 @@ def _run_onnx_ref(node, inputs_info, outputs_info, feeds, opset=25):
     return ReferenceEvaluator(model).run(None, feeds)
 
 
+def _step4_attention_plan_b_ref(
+    q,
+    k,
+    v,
+    *,
+    attn_mask=None,
+    past_key=None,
+    past_value=None,
+    nonpad_kv_seqlen=None,
+    q_num_heads=None,
+    kv_num_heads=None,
+    scale=None,
+    is_causal=False,
+    softcap=None,
+    softmax_precision=None,
+    qk_matmul_output_mode=0,
+    left_window_size=None,
+    right_window_size=None,
+):
+    """Independent Nitride S1 Plan B reference for Step 4 C-lowering tests.
+
+    Locked ONNX 1.21.0 ReferenceEvaluator rejects opset 25 window attributes
+    (`left_window_size`/`right_window_size`) and diverges from Plan B on
+    `softcap + mask/causal`.
+    """
+    q_arr = np.asarray(q, dtype=np.float64)
+    k_arr = np.asarray(k, dtype=np.float64)
+    v_arr = np.asarray(v, dtype=np.float64)
+    rank = q_arr.ndim
+    if rank == 3:
+        b, qs, q_hid = q_arr.shape
+        ks = k_arr.shape[1]
+        qh, kvh = int(q_num_heads), int(kv_num_heads)
+        hd = q_hid // qh
+        vhd = v_arr.shape[2] // kvh
+        q4 = q_arr.reshape(b, qs, qh, hd).transpose(0, 2, 1, 3)
+        k4 = k_arr.reshape(b, ks, kvh, hd).transpose(0, 2, 1, 3)
+        v4 = v_arr.reshape(b, ks, kvh, vhd).transpose(0, 2, 1, 3)
+    else:
+        b, qh, qs, hd = q_arr.shape
+        kvh, ks = k_arr.shape[1], k_arr.shape[2]
+        vhd = v_arr.shape[3]
+        q4, k4, v4 = q_arr, k_arr, v_arr
+
+    past_seq = 0
+    if past_key is not None and past_value is not None:
+        pk4 = np.asarray(past_key, dtype=np.float64)
+        pv4 = np.asarray(past_value, dtype=np.float64)
+        past_seq = pk4.shape[2]
+        pres_k = np.concatenate([pk4, k4], axis=2)
+        pres_v = np.concatenate([pv4, v4], axis=2)
+    else:
+        pres_k = k4.copy()
+        pres_v = v4.copy()
+
+    ts = past_seq + ks
+    repeat = qh // kvh
+    k_exp = np.repeat(pres_k, repeat, axis=1)
+    v_exp = np.repeat(pres_v, repeat, axis=1)
+
+    score_scale = (1.0 / np.sqrt(float(hd))) if scale is None else float(scale)
+    raw_s = np.matmul(q4, np.swapaxes(k_exp, -2, -1)) * score_scale
+    cap = 0.0 if (softcap is None or float(softcap) <= 0.0) else float(softcap)
+    capped_s = np.tanh(raw_s / cap) * cap if cap > 0.0 else raw_s
+
+    bias = np.zeros((b, qh, qs, ts), dtype=np.float64)
+    if attn_mask is not None:
+        raw_m = np.asarray(attn_mask)
+        vals = np.where(raw_m.astype(bool), 0.0, -np.inf) if raw_m.dtype == np.bool_ else raw_m.astype(np.float64)
+        arr = vals.reshape((1,) * (4 - raw_m.ndim) + raw_m.shape)
+        last_sz = arr.shape[3]
+        if last_sz < ts:
+            padded = np.full(arr.shape[:3] + (ts,), -np.inf, dtype=np.float64)
+            padded[..., :last_sz] = arr
+            arr = padded
+        elif last_sz == 1:
+            arr = np.broadcast_to(arr, arr.shape[:3] + (ts,)).copy()
+        else:
+            arr = arr[..., :ts]
+        for ax, tgt in ((0, b), (1, qh), (2, qs)):
+            sz = arr.shape[ax]
+            if sz == 1:
+                shp = list(arr.shape)
+                shp[ax] = tgt
+                arr = np.broadcast_to(arr, tuple(shp)).copy()
+            elif sz >= tgt:
+                sl = [slice(None)] * 4
+                sl[ax] = slice(0, tgt)
+                arr = arr[tuple(sl)]
+            else:
+                shp = list(arr.shape)
+                shp[ax] = tgt
+                padded = np.full(tuple(shp), -np.inf, dtype=np.float64)
+                sl = [slice(None)] * 4
+                sl[ax] = slice(0, sz)
+                padded[tuple(sl)] = arr
+                arr = padded
+        bias = arr
+
+    if nonpad_kv_seqlen is not None:
+        nonpad = np.asarray(nonpad_kv_seqlen, dtype=np.int64).reshape(b)
+        offset = (nonpad - np.int64(qs)) if past_seq == 0 else np.full((b,), past_seq, dtype=np.int64)
+    else:
+        nonpad = None
+        offset = np.full((b,), past_seq, dtype=np.int64)
+
+    q_pos = np.arange(qs, dtype=np.int64)[None, :, None] + offset[:, None, None]
+    k_pos = np.arange(ts, dtype=np.int64)[None, None, :]
+    hard = np.zeros((b, qs, ts), dtype=bool)
+    if is_causal:
+        hard |= k_pos > q_pos
+    lw = -1 if left_window_size is None else int(left_window_size)
+    rw = -1 if right_window_size is None else int(right_window_size)
+    diff = q_pos - k_pos
+    if lw >= 0:
+        hard |= diff > lw
+    if rw >= 0:
+        hard |= (-diff) > rw
+    if nonpad is not None:
+        hard |= k_pos >= nonpad[:, None, None]
+    bias = bias + np.where(hard[:, None, :, :], -np.inf, 0.0)
+
+    with_bias = capped_s + bias
+    all_bias_neginf = np.all(np.isneginf(bias), axis=-1, keepdims=True)
+    sm_in = with_bias.astype(np.float32).astype(np.float64) if softmax_precision == TensorProto.FLOAT else with_bias
+    max_score = np.max(sm_in, axis=-1, keepdims=True)
+    all_masked = all_bias_neginf | np.isneginf(max_score)
+    safe_max = np.where(all_masked, 0.0, max_score)
+    is_neginf = np.isneginf(sm_in)
+    safe_in = np.where(is_neginf | all_masked, safe_max, sm_in)
+    w = np.where(is_neginf | all_masked, 0.0, np.exp(safe_in - safe_max))
+    denom = np.sum(w, axis=-1, keepdims=True)
+    inv_denom = np.where(denom > 0.0, 1.0 / np.where(denom > 0.0, denom, 1.0), 0.0)
+    probs = w * inv_denom
+    if softmax_precision == TensorProto.FLOAT:
+        probs = probs.astype(np.float32).astype(np.float64)
+    probs = np.where(all_masked, 0.0, probs)
+
+    pw = probs.astype(np.float32).astype(np.float64)
+    y4 = np.where(all_masked, 0.0, np.matmul(pw, v_exp))
+    y_out = y4.transpose(0, 2, 1, 3).reshape(b, qs, qh * vhd) if rank == 3 else y4
+
+    if int(qk_matmul_output_mode) == 3:
+        qk_out = probs
+    elif int(qk_matmul_output_mode) == 2:
+        qk_out = with_bias
+    else:
+        qk_out = capped_s
+    return [y_out.astype(np.float32), pres_k.astype(np.float32), pres_v.astype(np.float32), qk_out.astype(np.float32)]
+
+
+class _NativeCpuAttentionSpyLib:
+    def __init__(self, orig_lib):
+        self._orig = orig_lib
+        self.ext_calls = 0
+
+    def attention_ext_forward(self, *args):
+        self.ext_calls += 1
+        return self._orig.attention_ext_forward(*args)
+
+    def __getattr__(self, name):
+        return getattr(self._orig, name)
+
+
 def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes(monkeypatch):
     import onnx.reference.ops.op_attention as ref_att_mod
 
@@ -35,37 +199,21 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
     short_mask = rng.uniform(-1.0, 0.5, size=(5, 5)).astype(np.float32)
 
     for qk_mode in (0, 1, 2, 3):
-        node = helper.make_node(
-            "Attention",
-            ["q", "k", "v", "mask", "pk", "pv"],
-            ["y", "pres_k", "pres_v", "qk"],
+        ref_outs = _step4_attention_plan_b_ref(
+            q3,
+            k3,
+            v3,
+            attn_mask=short_mask,
+            past_key=pk,
+            past_value=pv,
             q_num_heads=4,
             kv_num_heads=2,
-            is_causal=1,
+            is_causal=True,
             softcap=3.5,
             qk_matmul_output_mode=qk_mode,
             left_window_size=3,
             right_window_size=0,
             softmax_precision=TensorProto.FLOAT,
-        )
-        ref_outs = _run_onnx_ref(
-            node,
-            [
-                helper.make_tensor_value_info("q", TensorProto.FLOAT, list(q3.shape)),
-                helper.make_tensor_value_info("k", TensorProto.FLOAT, list(k3.shape)),
-                helper.make_tensor_value_info("v", TensorProto.FLOAT, list(v3.shape)),
-                helper.make_tensor_value_info("mask", TensorProto.FLOAT, list(short_mask.shape)),
-                helper.make_tensor_value_info("pk", TensorProto.FLOAT, list(pk.shape)),
-                helper.make_tensor_value_info("pv", TensorProto.FLOAT, list(pv.shape)),
-            ],
-            [
-                helper.make_tensor_value_info("y", TensorProto.FLOAT, None),
-                helper.make_tensor_value_info("pres_k", TensorProto.FLOAT, None),
-                helper.make_tensor_value_info("pres_v", TensorProto.FLOAT, None),
-                helper.make_tensor_value_info("qk", TensorProto.FLOAT, None),
-            ],
-            {"q": q3, "k": k3, "v": v3, "mask": short_mask, "pk": pk, "pv": pv},
-            opset=25,
         )
 
         monkeypatch.setattr(
@@ -87,6 +235,10 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
             dtype="float32",
             version="25",
         )
+        assert op._has_attention_ext_c_backend is True
+        assert not getattr(op.lib, "is_cuda_backend", False)
+        spy = _NativeCpuAttentionSpyLib(op.lib)
+        op.lib = spy
         got = op.forward(
             Tensor(*q3.shape, data=q3),
             Tensor(*k3.shape, data=k3),
@@ -97,6 +249,7 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
         )["tensor"]
         monkeypatch.undo()
 
+        assert spy.ext_calls == 1
         for g_t, r_arr in zip(got, ref_outs):
             np.testing.assert_allclose(g_t.data, r_arr, rtol=2e-5, atol=2e-5)
 
@@ -104,31 +257,15 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
     k4 = rng.standard_normal((2, 2, 6, 8), dtype=np.float32)
     v4 = rng.standard_normal((2, 2, 6, 8), dtype=np.float32)
     nonpad = np.array([5, 2], dtype=np.int64)
-    node_np = helper.make_node(
-        "Attention",
-        ["q", "k", "v", "", "", "", "nonpad"],
-        ["y", "pk_o", "pv_o", "qk_o"],
-        is_causal=1,
+    ref_np = _step4_attention_plan_b_ref(
+        q4,
+        k4,
+        v4,
+        nonpad_kv_seqlen=nonpad,
+        is_causal=True,
         left_window_size=2,
         right_window_size=0,
         qk_matmul_output_mode=3,
-    )
-    ref_np = _run_onnx_ref(
-        node_np,
-        [
-            helper.make_tensor_value_info("q", TensorProto.FLOAT, list(q4.shape)),
-            helper.make_tensor_value_info("k", TensorProto.FLOAT, list(k4.shape)),
-            helper.make_tensor_value_info("v", TensorProto.FLOAT, list(v4.shape)),
-            helper.make_tensor_value_info("nonpad", TensorProto.INT64, list(nonpad.shape)),
-        ],
-        [
-            helper.make_tensor_value_info("y", TensorProto.FLOAT, None),
-            helper.make_tensor_value_info("pk_o", TensorProto.FLOAT, None),
-            helper.make_tensor_value_info("pv_o", TensorProto.FLOAT, None),
-            helper.make_tensor_value_info("qk_o", TensorProto.FLOAT, None),
-        ],
-        {"q": q4, "k": k4, "v": v4, "nonpad": nonpad},
-        opset=25,
     )
 
     monkeypatch.setattr(
@@ -146,6 +283,10 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
         dtype="float32",
         version="25",
     )
+    assert op_np._has_attention_ext_c_backend is True
+    assert not getattr(op_np.lib, "is_cuda_backend", False)
+    spy_np = _NativeCpuAttentionSpyLib(op_np.lib)
+    op_np.lib = spy_np
     got_np = op_np.forward(
         Tensor(*q4.shape, data=q4),
         Tensor(*k4.shape, data=k4),
@@ -157,9 +298,9 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
     )["tensor"]
     monkeypatch.undo()
 
+    assert spy_np.ext_calls == 1
     for g_t, r_arr in zip(got_np, ref_np):
         np.testing.assert_allclose(g_t.data, r_arr, rtol=2e-5, atol=2e-5)
-
 
 @pytest.mark.parametrize(
     "mode,antialias,exclude_outside,coord_mode,policy,axes,dtype,proto",
