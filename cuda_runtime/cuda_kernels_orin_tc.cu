@@ -2,6 +2,10 @@
 #include <vector>
 #include "cuda_runtime_internal.cuh"
 
+#if defined(__CUDACC__)
+#include <cuda_fp16.h>
+#endif
+
 CRT_HOST_DEVICE static inline float crt_q4k_fp16_to_f32(uint16_t h) {
 #if defined(__CUDA_ARCH__)
     return __half2float(*reinterpret_cast<const __half*>(&h));
@@ -60,7 +64,6 @@ __device__ __forceinline__ void crt_cp_async_wait_all() {
 #endif
 
 #if defined(__CUDACC__)
-#include <cuda_fp16.h>
 #include <mma.h>
 
 static cudaStream_t crt_orin_stream(CrtWorkspace& ws) {
@@ -941,6 +944,11 @@ CRT_GLOBAL static void crt_nbits_q4k_cpasync_f32_kernel(
         crt_write_from_double(dy, dt_y, m * (size_t)N + (size_t)n_col, (double)total);
     }
 }
+
+CRT_GLOBAL static void crt_nbits_w4a8_int8_tc_mma_kernel(
+    CrtNbitsInt8Cfg cfg, int qkind,
+    const void* da, const uint8_t* dq, const void* ds, const void* dzp, const void* db, void* dy
+);
 #endif
 
 extern "C" void matmul_nbits_q4k_forward(
