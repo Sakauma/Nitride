@@ -285,25 +285,37 @@ class CGraphArenaPlan:
             return None
 
         dummy_addr = ctypes.addressof(self._dummy)
-        in_keep = []
+        in_by_slot = {}
         for s, t in zip(self.input_slots, input_tensors):
             arr = normalize_onnx_array_to_storage(t.data, t.dtype)
-            in_keep.append(arr)
+            in_by_slot[s] = arr
             self._c_slots[s].data = int(arr.ctypes.data) if arr.size > 0 else dummy_addr
 
-        out_arrays = []
-        out_tensors = []
-        for s in self.output_slots:
+        # Classify each output slot (categories 1-4; never rebind input, constant, or duplicate slots):
+        #  1) First appearance of a computed output slot -> direct zero-copy bind.
+        #  2) Passthrough input slot -> keep slot bound to read-only input; copy after exec_fn succeeds.
+        #  3) Constant slot -> keep slot bound to self.const_arrays[s]; copy after exec_fn succeeds.
+        #  4) Duplicate output alias (slot already seen at o' < o) -> copy from out_arrays[o'] after exec_fn succeeds.
+        out_arrays = [None] * len(self.output_slots)
+        first_out_idx_for_slot = {}
+        post_copy_plan = []
+        for o, s in enumerate(self.output_slots):
             shp = self.slot_shapes[s]
             dt = self.slot_dtypes[s]
             np_dt = DTYPE_TO_NUMPY[dt]
-            if s in self.const_arrays:
-                out_arr = self.const_arrays[s].copy()
+            if s in first_out_idx_for_slot:
+                post_copy_plan.append((o, "dup", first_out_idx_for_slot[s]))
+            elif s in in_by_slot:
+                first_out_idx_for_slot[s] = o
+                post_copy_plan.append((o, "input", s))
+            elif s in self.const_arrays:
+                first_out_idx_for_slot[s] = o
+                post_copy_plan.append((o, "const", s))
             else:
+                first_out_idx_for_slot[s] = o
                 out_arr = np.empty(shp, dtype=np_dt)
-            out_arrays.append(out_arr)
-            self._c_slots[s].data = int(out_arr.ctypes.data) if out_arr.size > 0 else dummy_addr
-            out_tensors.append(Tensor(*shp, dtype=dt, data=out_arr))
+                out_arrays[o] = out_arr
+                self._c_slots[s].data = int(out_arr.ctypes.data) if out_arr.size > 0 else dummy_addr
 
         ok = exec_fn(
             self._c_slots,
@@ -317,6 +329,19 @@ class CGraphArenaPlan:
         )
         if not ok:
             return None
+
+        for o, kind, src_ref in post_copy_plan:
+            if kind == "input":
+                out_arrays[o] = in_by_slot[src_ref].copy()
+            elif kind == "const":
+                out_arrays[o] = self.const_arrays[src_ref].copy()
+            else:
+                out_arrays[o] = out_arrays[src_ref].copy()
+
+        out_tensors = [
+            Tensor(*self.slot_shapes[s], dtype=self.slot_dtypes[s], data=out_arrays[o])
+            for o, s in enumerate(self.output_slots)
+        ]
         return out_tensors[0] if len(out_tensors) == 1 else tuple(out_tensors)
 
 
