@@ -24,7 +24,8 @@ class Softmax(Ops):
         input_data = input.data
         c_axis = axis
         c_shape = out_shape
-        if int(self.version) == 11:
+        ver_str = str(self.version)
+        if ver_str.isdigit() and int(ver_str) < 13:
             outer = int(np.prod(out_shape[:axis], dtype=np.int64))
             inner = int(np.prod(out_shape[axis:], dtype=np.int64))
             c_shape = (outer, inner)

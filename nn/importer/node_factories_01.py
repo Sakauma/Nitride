@@ -347,7 +347,7 @@ def _factory_017_gemm(node, import_context):
 def _factory_018_softmax(node, import_context):
     get_dtype = lambda name, default=onnx.TensorProto.FLOAT: import_context.get_dtype(name, default)
     opset = import_context.get_opset(node.domain)
-    axis = 1 if opset == 11 else -1
+    axis = 1 if opset < 13 else -1
     for attr in node.attribute:
         if attr.name == "axis": axis = attr.i
     elem_type = get_dtype(node.output[0])

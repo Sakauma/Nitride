@@ -664,11 +664,15 @@ def try_compile_c_arena_plan(
             ax = op.axis if op.axis >= 0 else op.axis + ndim
             if ax < 0 or ax >= ndim:
                 return None
-            is_v11 = str(getattr(op, "version", "17")) == "11"
+            ver_str = str(getattr(op, "version", "17"))
+            if cls_name == "Softmax":
+                is_legacy = ver_str.isdigit() and int(ver_str) < 13
+            else:
+                is_legacy = ver_str == "11"
             slot_shapes[o0] = in_shp
             slot_dtypes[o0] = op_dt or slot_dtypes[s0]
             opc = GOP_SOFTMAX if cls_name == "Softmax" else GOP_LOG_SOFTMAX
-            if is_v11 and ax < ndim - 1:
+            if is_legacy and ax < ndim - 1:
                 d0 = int(np.prod(in_shp[:ax])) if ax > 0 else 1
                 d1 = int(np.prod(in_shp[ax:]))
                 flat_in = alloc_extra_slot((d0, d1), slot_dtypes[s0])

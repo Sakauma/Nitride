@@ -2,7 +2,7 @@ from onnx.reference import ReferenceEvaluator
 
 from conftest import _disable_c_backend
 from operator_test_context import *
-from nn.Operators import BatchNormalization, InstanceNormalization, LayerNormalization, LpNormalization, LRN, MeanVarianceNormalization, RMSNormalization
+from nn.Operators import BatchNormalization, InstanceNormalization, LayerNormalization, LogSoftmax, LpNormalization, LRN, MeanVarianceNormalization, RMSNormalization, Softmax
 
 
 def _bf16_bits(values):
@@ -462,3 +462,117 @@ def test_python_layer_normalization_bfloat16_fallback_decodes_bit_storage(monkey
     np.testing.assert_allclose(_bf16_to_float32(actual_y.data), expected_y, rtol=2e-2, atol=2e-2)
     np.testing.assert_allclose(actual_mean.data, mean.reshape(2, 3, 1), rtol=1e-6, atol=1e-6)
     np.testing.assert_allclose(actual_inv_std.data, inv_std.reshape(2, 3, 1), rtol=1e-6, atol=1e-6)
+
+
+
+def _softmax_version_formula(values, axis, version):
+    arr = np.asarray(values, dtype=np.float64)
+    ax = axis if axis >= 0 else axis + arr.ndim
+    if int(version) < 13:
+        outer = int(np.prod(arr.shape[:ax], dtype=np.int64)) if ax > 0 else 1
+        flat = arr.reshape(outer, -1)
+        shifted = flat - flat.max(axis=1, keepdims=True)
+        ex = np.exp(shifted)
+        return (ex / ex.sum(axis=1, keepdims=True)).reshape(arr.shape).astype(np.float32)
+    shifted = arr - arr.max(axis=ax, keepdims=True)
+    ex = np.exp(shifted)
+    return (ex / ex.sum(axis=ax, keepdims=True)).astype(np.float32)
+
+
+@pytest.mark.parametrize("version", ["11", "12", "13"])
+@pytest.mark.parametrize("axis", [1, -1])
+def test_direct_softmax_version_boundary_per_node_cvm_and_static_otplan(tmp_path, monkeypatch, version, axis):
+    if not os.path.exists(nn.TENSOR_OPS_LIB_PATH):
+        pytest.skip("C backend library is not built")
+
+    from nn.c_graph_executor import CGraphArenaPlan
+    from nn.otplan import OTPlanSession
+
+    values = np.array(
+        [[[1.0, 2.0, 3.0], [4.0, 0.0, -1.0]], [[-2.0, 1.0, 0.0], [3.0, 2.0, 1.0]]],
+        dtype=np.float32,
+    )
+    expected = _softmax_version_formula(values, axis, version)
+    x_t = _tensor(values, "float32")
+
+    # 1. Per-node direct Softmax
+    op = Softmax(["x"], ["y"], axis=axis, dtype="float32", version=version)
+    per_node = op.forward(x_t)["tensor"].data
+    np.testing.assert_allclose(per_node, expected, rtol=1e-6, atol=1e-7)
+
+    # 2. Forced C VM with CGraphArenaPlan.execute spy
+    orig_exec = CGraphArenaPlan.execute
+    calls = []
+
+    def _spy_exec(self, *args, **kwargs):
+        res = orig_exec(self, *args, **kwargs)
+        calls.append(res)
+        return res
+
+    monkeypatch.setattr(CGraphArenaPlan, "execute", _spy_exec)
+    g_vm = Graph([Softmax(["x"], ["y"], axis=axis, dtype="float32", version=version)], ["x"], ["y"], use_c_vm=True)
+    vm_out = g_vm.forward(x_t)
+    assert len(calls) == 1 and calls[0] is vm_out
+    np.testing.assert_allclose(vm_out.data, expected, rtol=1e-6, atol=1e-7)
+
+    # Negative check: use_c_vm=False bypasses CGraphArenaPlan.execute
+    calls.clear()
+    g_non_vm = Graph([Softmax(["x"], ["y"], axis=axis, dtype="float32", version=version)], ["x"], ["y"], use_c_vm=False)
+    non_vm_out = g_non_vm.forward(x_t)
+    assert len(calls) == 0
+    np.testing.assert_allclose(non_vm_out.data, expected, rtol=1e-6, atol=1e-7)
+    monkeypatch.undo()
+
+    # 3. Static .otplan reload
+    plan_path = tmp_path / f"direct_softmax_v{version}_ax{axis}.otplan"
+    g_vm.export_otplan(str(plan_path), x_t)
+    with OTPlanSession(str(plan_path), device="cpu") as sess:
+        ot_out = sess.run(values)
+    np.testing.assert_allclose(ot_out.data, expected, rtol=1e-6, atol=1e-7)
+
+
+def test_direct_softmax_zeros_and_logsoftmax_v12_non_regression(tmp_path, monkeypatch):
+    if not os.path.exists(nn.TENSOR_OPS_LIB_PATH):
+        pytest.skip("C backend library is not built")
+
+    from nn.c_graph_executor import CGraphArenaPlan
+    from nn.otplan import OTPlanSession
+
+    zeros = np.zeros((1, 2, 2), dtype=np.float32)
+    z_t = _tensor(zeros, "float32")
+
+    # Direct Softmax on [1, 2, 2] zeros: v11/v12 axis=1 -> 0.25, v13 axis=-1 -> 0.5, v13 axis=1 -> 0.5
+    for ver, ax, exp_val in [("11", 1, 0.25), ("12", 1, 0.25), ("13", -1, 0.5), ("13", 1, 0.5)]:
+        exp = np.full((1, 2, 2), exp_val, dtype=np.float32)
+        op = Softmax(["x"], ["y"], axis=ax, dtype="float32", version=ver)
+        np.testing.assert_allclose(op.forward(z_t)["tensor"].data, exp, rtol=1e-6, atol=1e-7)
+        g_vm = Graph([Softmax(["x"], ["y"], axis=ax, dtype="float32", version=ver)], ["x"], ["y"], use_c_vm=True)
+        np.testing.assert_allclose(g_vm.forward(z_t).data, exp, rtol=1e-6, atol=1e-7)
+
+    # LogSoftmax protection counterexample (S1_REVIEW#L66, S1_REVISION#L193):
+    # LogSoftmax(axis=1, version="12") on zeros [1, 2, 2] MUST yield -ln(2) on BOTH per-node and C VM (NOT -ln(4)!).
+    expected_log_sm = np.full((1, 2, 2), -np.log(2.0), dtype=np.float32)
+    lsm_op = LogSoftmax(["x"], ["y"], axis=1, dtype="float32", version="12")
+    lsm_node = lsm_op.forward(z_t)["tensor"].data
+    np.testing.assert_allclose(lsm_node, expected_log_sm, rtol=1e-6, atol=1e-6)
+
+    orig_exec = CGraphArenaPlan.execute
+    calls = []
+
+    def _spy_exec(self, *args, **kwargs):
+        res = orig_exec(self, *args, **kwargs)
+        calls.append(res)
+        return res
+
+    monkeypatch.setattr(CGraphArenaPlan, "execute", _spy_exec)
+    g_lsm = Graph([LogSoftmax(["x"], ["y"], axis=1, dtype="float32", version="12")], ["x"], ["y"], use_c_vm=True)
+    lsm_vm = g_lsm.forward(z_t)
+    assert len(calls) == 1 and calls[0] is lsm_vm
+    np.testing.assert_allclose(lsm_vm.data, expected_log_sm, rtol=1e-6, atol=1e-6)
+    monkeypatch.undo()
+
+    plan_path = tmp_path / "logsoftmax_v12.otplan"
+    g_lsm.export_otplan(str(plan_path), z_t)
+    with OTPlanSession(str(plan_path), device="cpu") as sess:
+        lsm_ot = sess.run(zeros).data
+    np.testing.assert_allclose(lsm_ot, expected_log_sm, rtol=1e-6, atol=1e-6)

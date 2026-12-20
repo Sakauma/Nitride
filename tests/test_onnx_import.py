@@ -4,7 +4,7 @@ import pytest
 from onnx import TensorProto, helper, numpy_helper
 
 from nn.ONNXImport import GenericNode, ONNXImport
-from nn import Tensor
+from nn import Graph, Tensor
 from nn.Operators import ADD, Softmax
 
 
@@ -132,6 +132,116 @@ def test_softmax_v17_keeps_modern_last_axis_default(tmp_path):
     _write_softmax_model(model_path, 17)
     op = ONNXImport(str(model_path), strict=True)[0]
     assert (op.version, op.axis) == ("17", -1)
+
+
+def _softmax_expected_formula(values, axis, opset_version):
+    arr = np.asarray(values, dtype=np.float64)
+    ax = axis if axis >= 0 else axis + arr.ndim
+    if int(opset_version) < 13:
+        outer = int(np.prod(arr.shape[:ax], dtype=np.int64)) if ax > 0 else 1
+        flat = arr.reshape(outer, -1)
+        shifted = flat - flat.max(axis=1, keepdims=True)
+        ex = np.exp(shifted)
+        return (ex / ex.sum(axis=1, keepdims=True)).reshape(arr.shape).astype(np.float32)
+    shifted = arr - arr.max(axis=ax, keepdims=True)
+    ex = np.exp(shifted)
+    return (ex / ex.sum(axis=ax, keepdims=True)).astype(np.float32)
+
+
+@pytest.mark.parametrize(
+    "opset, expected_axis, expected_value",
+    [(11, 1, 0.25), (12, 1, 0.25), (13, -1, 0.5)],
+)
+def test_softmax_opset_11_12_13_omitted_axis_zeros_boundary(tmp_path, monkeypatch, opset, expected_axis, expected_value):
+    from nn.c_graph_executor import CGraphArenaPlan
+
+    model_path = tmp_path / f"softmax_zeros_opset{opset}.onnx"
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 2, 2])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 2])
+    graph = helper.make_graph([helper.make_node("Softmax", ["x"], ["y"])], "softmax_zeros", [x], [y])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", opset)]), model_path)
+
+    ops = ONNXImport(str(model_path), strict=True)
+    assert len(ops) == 1 and isinstance(ops[0], Softmax)
+    assert (ops[0].version, ops[0].axis) == (str(opset), expected_axis)
+
+    zeros = np.zeros((1, 2, 2), dtype=np.float32)
+    expected = np.full((1, 2, 2), expected_value, dtype=np.float32)
+    z_t = Tensor(*zeros.shape, dtype="float32", data=zeros)
+    per_node = ops[0].forward(z_t)["tensor"].data
+    np.testing.assert_allclose(per_node, expected, rtol=1e-6, atol=1e-7)
+
+    orig_exec = CGraphArenaPlan.execute
+    calls = []
+
+    def _spy_exec(self, *args, **kwargs):
+        res = orig_exec(self, *args, **kwargs)
+        calls.append(res)
+        return res
+
+    monkeypatch.setattr(CGraphArenaPlan, "execute", _spy_exec)
+    g_vm = Graph(ONNXImport(str(model_path), strict=True), ["x"], ["y"], use_c_vm=True)
+    vm_out = g_vm.forward(z_t)
+    assert len(calls) == 1 and calls[0] is vm_out
+    np.testing.assert_allclose(vm_out.data, expected, rtol=1e-6, atol=1e-7)
+
+
+@pytest.mark.parametrize("opset", [11, 12, 13])
+@pytest.mark.parametrize("axis_marker", [None, 1, -1])
+def test_softmax_opset_11_12_13_asymmetric_import_per_node_cvm_and_static_otplan(
+    tmp_path, monkeypatch, opset, axis_marker
+):
+    from nn.c_graph_executor import CGraphArenaPlan
+    from nn.otplan import OTPlanSession
+
+    model_path = tmp_path / f"softmax_asym_opset{opset}_{axis_marker}.onnx"
+    _write_softmax_model(model_path, opset, axis_marker)
+    ops = ONNXImport(str(model_path), strict=True)
+    op = ops[0]
+    expected_axis = (1 if opset < 13 else -1) if axis_marker is None else axis_marker
+    assert isinstance(op, Softmax)
+    assert (op.version, op.axis) == (str(opset), expected_axis)
+
+    values = np.array(
+        [[[1.0, 2.0, 3.0], [4.0, 0.0, -1.0]], [[-2.0, 1.0, 0.0], [3.0, 2.0, 1.0]]],
+        dtype=np.float32,
+    )
+    expected = _softmax_expected_formula(values, expected_axis, opset)
+    x_t = Tensor(*values.shape, dtype="float32", data=values)
+
+    # 1. Per-node execution
+    per_node = op.forward(x_t)["tensor"].data
+    np.testing.assert_allclose(per_node, expected, rtol=1e-6, atol=1e-7)
+
+    # 2. Forced C VM execution (spy on CGraphArenaPlan.execute to confirm actual C VM run)
+    orig_exec = CGraphArenaPlan.execute
+    calls = []
+
+    def _spy_exec(self, *args, **kwargs):
+        res = orig_exec(self, *args, **kwargs)
+        calls.append(res)
+        return res
+
+    monkeypatch.setattr(CGraphArenaPlan, "execute", _spy_exec)
+    g_vm = Graph(ONNXImport(str(model_path), strict=True), ["x"], ["y"], use_c_vm=True)
+    vm_out = g_vm.forward(x_t)
+    assert len(calls) == 1 and calls[0] is vm_out
+    np.testing.assert_allclose(vm_out.data, expected, rtol=1e-6, atol=1e-7)
+
+    # Negative check: use_c_vm=False must not invoke CGraphArenaPlan.execute
+    calls.clear()
+    g_py = Graph(ONNXImport(str(model_path), strict=True), ["x"], ["y"], use_c_vm=False)
+    py_out = g_py.forward(x_t)
+    assert len(calls) == 0
+    np.testing.assert_allclose(py_out.data, expected, rtol=1e-6, atol=1e-7)
+    monkeypatch.undo()
+
+    # 3. Static .otplan export and reload
+    plan_path = tmp_path / f"softmax_asym_opset{opset}_{axis_marker}.otplan"
+    g_vm.export_otplan(str(plan_path), x_t)
+    with OTPlanSession(str(plan_path), device="cpu") as sess:
+        ot_out = sess.run(values)
+    np.testing.assert_allclose(ot_out.data, expected, rtol=1e-6, atol=1e-7)
 
 
 def _write_external_initializer_model(path):
