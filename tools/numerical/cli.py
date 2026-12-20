@@ -1,7 +1,11 @@
 import argparse
+from datetime import datetime, timezone
+import json
 import os
+from pathlib import Path
 import sys
 import traceback
+import uuid
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -813,6 +817,43 @@ def build_default_plans():
 ] + build_mixed_precision_plans()
 
 
+def _json_safe(value):
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(value, set):
+        return sorted(_json_safe(item) for item in value)
+    return repr(value)
+
+
+def _onnx_version_or_none():
+    try:
+        import onnx
+        return str(onnx.__version__)
+    except Exception:
+        return None
+
+
+def _build_case_id(plan_idx, op_name, shapes, dtypes, out_dtype):
+    shape_desc = json.dumps(_json_safe(shapes), separators=(",", ":"))
+    return f"{op_name}#{plan_idx}:{shape_desc}:{','.join(dtypes)}->{out_dtype}"
+
+
+def _write_report_json(report_path, payload):
+    target = Path(report_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp_path, target)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run C backend vs CUDA reference numerical checks.")
     def positive_iterations(value):
@@ -825,6 +866,8 @@ def main(argv=None):
     parser.add_argument("--op", action="append", help="Run only the named op. Can be repeated.")
     parser.add_argument("--cuda-dir", default=CUDA_VERIFY_DIR, help="Directory containing verify_* CUDA executables.")
     parser.add_argument("--skip-plots", action="store_true", help="Skip matplotlib histogram generation.")
+    parser.add_argument("--report-json", help="Optional path to write per-case structured numerical evidence JSON.")
+    parser.add_argument("--run-id", help="Optional explicit run identifier recorded in --report-json.")
     args = parser.parse_args(argv)
     cuda_backend.CUDA_VERIFY_DIR = args.cuda_dir
 
@@ -847,40 +890,175 @@ def main(argv=None):
         print("ERROR: no numerical test plans selected.")
         sys.exit(2)
 
+    run_id = args.run_id or uuid.uuid4().hex
+    started_at_utc = datetime.now(timezone.utc).isoformat()
+    selected_plan_summary = []
+    for plan_idx, plan in enumerate(plans):
+        if len(plan) in (5, 6):
+            p_cls, p_name, p_shapes, p_dtypes, p_out_dtype = plan[:5]
+            p_init = plan[5] if len(plan) == 6 else {}
+            selected_plan_summary.append(
+                {
+                    "case_id": _build_case_id(plan_idx, p_name, p_shapes, p_dtypes, p_out_dtype),
+                    "op_name": p_name,
+                    "op_class": getattr(p_cls, "__name__", str(p_cls)),
+                    "shapes": _json_safe(p_shapes),
+                    "dtypes": list(p_dtypes),
+                    "out_dtype": p_out_dtype,
+                    "attrs": _json_safe(p_init),
+                }
+            )
+        else:
+            selected_plan_summary.append(
+                {
+                    "case_id": f"<malformed-plan>#{plan_idx}",
+                    "op_name": "<malformed-plan>",
+                    "op_class": None,
+                    "shapes": [],
+                    "dtypes": [],
+                    "out_dtype": None,
+                    "attrs": {},
+                }
+            )
+
+    report_payload = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "timestamp_utc": started_at_utc,
+        "onnx_version": _onnx_version_or_none(),
+        "iterations": int(args.iterations),
+        "cuda_dir": os.path.abspath(str(args.cuda_dir)),
+        "requested_ops": sorted(set(args.op)) if args.op else None,
+        "selected_ops": sorted({entry["op_name"] for entry in selected_plan_summary if entry["op_name"] != "<malformed-plan>"}),
+        "selected_plan": selected_plan_summary,
+        "planned_case_count": len(plans),
+        "completed_case_count": 0,
+        "completion_status": "incomplete",
+        "cases": [],
+    }
+    if args.report_json:
+        _write_report_json(args.report_json, report_payload)
+
     print("🚀 开始数值验证 ...")
     ops_stats = {}
     failed_ops = []
-    for plan in plans:
-        if len(plan) == 5:
-            op_cls, op_name, shapes, dtypes, out_dtype = plan
-            init_args = {}
-        elif len(plan) == 6:
-            op_cls, op_name, shapes, dtypes, out_dtype, init_args = plan
-        else:
-            print(f"⚠️ 跳过格式错误的测试计划: {plan}")
-            failed_ops.append("<malformed-plan>")
-            continue
-        try:
-            abs_errs, rel_errs, ok = verify_op(
-                op_cls,
-                op_name,
-                shapes,
-                dtypes,
-                out_dtype,
-                init_args=init_args,
-                iterations=args.iterations,
-            )
-        except Exception as exc:
-            print(f"ERROR: numerical plan failed before completion [{op_name}]: {exc}")
-            traceback.print_exc()
-            failed_ops.append(op_name)
-            continue
-        if not ok:
-            failed_ops.append(op_name)
-        if op_name not in ops_stats:
-            ops_stats[op_name] = {'abs': [], 'rel': []}
-        ops_stats[op_name]['abs'].extend(abs_errs)
-        ops_stats[op_name]['rel'].extend(rel_errs)
+    completed_loop = False
+    try:
+        for plan_idx, plan in enumerate(plans):
+            plan_meta = selected_plan_summary[plan_idx]
+            if len(plan) == 5:
+                op_cls, op_name, shapes, dtypes, out_dtype = plan
+                init_args = {}
+            elif len(plan) == 6:
+                op_cls, op_name, shapes, dtypes, out_dtype, init_args = plan
+            else:
+                print(f"⚠️ 跳过格式错误的测试计划: {plan}")
+                failed_ops.append("<malformed-plan>")
+                report_payload["cases"].append(
+                    {
+                        "case_id": plan_meta["case_id"],
+                        "op_name": "<malformed-plan>",
+                        "op_class": None,
+                        "op_version": None,
+                        "shapes": [],
+                        "dtypes": [],
+                        "out_dtype": None,
+                        "attrs": {},
+                        "iterations_requested": int(args.iterations),
+                        "iterations_passed": 0,
+                        "comparison_mode": "unknown",
+                        "numeric_valid_samples": 0,
+                        "exact_valid_samples": 0,
+                        "status": "failed",
+                        "tested_artifact": {
+                            "artifact_kind": "unknown",
+                            "path": None,
+                            "sha256": None,
+                            "actual_backend": "unknown",
+                            "execution_path": "unknown",
+                            "called_symbols": [],
+                        },
+                        "reference_artifact": cuda_backend.unknown_reference_artifact("malformed"),
+                        "failure_reason": "malformed plan entry",
+                    }
+                )
+                report_payload["completed_case_count"] = len(report_payload["cases"])
+                continue
+
+            case_report = {
+                "case_id": plan_meta["case_id"],
+                "op_name": op_name,
+                "op_class": getattr(op_cls, "__name__", str(op_cls)),
+                "op_version": init_args.get("version"),
+                "shapes": plan_meta["shapes"],
+                "dtypes": plan_meta["dtypes"],
+                "out_dtype": out_dtype,
+                "attrs": plan_meta["attrs"],
+                "iterations_requested": int(args.iterations),
+                "iterations_passed": 0,
+                "comparison_mode": "unknown",
+                "numeric_valid_samples": 0,
+                "exact_valid_samples": 0,
+                "status": "failed",
+                "tested_artifact": {
+                    "artifact_kind": "unknown",
+                    "path": None,
+                    "sha256": None,
+                    "actual_backend": "unknown",
+                    "execution_path": "unknown",
+                    "called_symbols": [],
+                },
+                "reference_artifact": cuda_backend.unknown_reference_artifact(op_name),
+                "failure_reason": None,
+            }
+            try:
+                verify_kwargs = {
+                    "init_args": init_args,
+                    "iterations": args.iterations,
+                }
+                if args.report_json:
+                    verify_kwargs["case_report"] = case_report
+                abs_errs, rel_errs, ok = verify_op(
+                    op_cls,
+                    op_name,
+                    shapes,
+                    dtypes,
+                    out_dtype,
+                    **verify_kwargs,
+                )
+            except Exception as exc:
+                print(f"ERROR: numerical plan failed before completion [{op_name}]: {exc}")
+                traceback.print_exc()
+                failed_ops.append(op_name)
+                case_report["status"] = "failed"
+                if not case_report.get("failure_reason"):
+                    case_report["failure_reason"] = str(exc)
+                report_payload["cases"].append(case_report)
+                report_payload["completed_case_count"] = len(report_payload["cases"])
+                if args.report_json:
+                    _write_report_json(args.report_json, report_payload)
+                continue
+            if not ok:
+                failed_ops.append(op_name)
+                case_report["status"] = "failed"
+            report_payload["cases"].append(case_report)
+            report_payload["completed_case_count"] = len(report_payload["cases"])
+            if args.report_json:
+                _write_report_json(args.report_json, report_payload)
+            if op_name not in ops_stats:
+                ops_stats[op_name] = {'abs': [], 'rel': []}
+            ops_stats[op_name]['abs'].extend(abs_errs)
+            ops_stats[op_name]['rel'].extend(rel_errs)
+        completed_loop = True
+    finally:
+        if args.report_json:
+            report_payload["timestamp_utc"] = datetime.now(timezone.utc).isoformat()
+            report_payload["completed_case_count"] = len(report_payload["cases"])
+            if completed_loop and len(report_payload["cases"]) == len(plans):
+                report_payload["completion_status"] = "completed_with_failures" if failed_ops else "completed"
+            else:
+                report_payload["completion_status"] = "incomplete"
+            _write_report_json(args.report_json, report_payload)
     if not args.skip_plots:
         print("\n📊 正在按算子绘制误差分布直方图...")
         for op_name, stats in ops_stats.items():

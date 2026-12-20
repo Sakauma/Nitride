@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +12,58 @@ CUDA_VERIFY_DIR = os.environ.get(
     "CUDA_VERIFY_DIR",
     str(Path(__file__).resolve().parents[2] / "cache"),
 )
+
+
+def compute_file_sha256(path):
+    if not path:
+        return None
+    try:
+        file_path = os.path.abspath(str(path))
+        if not os.path.isfile(file_path):
+            return None
+        digest = hashlib.sha256()
+        with open(file_path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+@dataclass(frozen=True)
+class ReferenceArtifact:
+    artifact_kind: str
+    verifier_name: str
+    path: str | None
+    sha256: str | None
+    backend: str
+    executed: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+_LAST_REFERENCE_ARTIFACT: ReferenceArtifact | None = None
+
+
+def reset_last_reference_artifact() -> None:
+    global _LAST_REFERENCE_ARTIFACT
+    _LAST_REFERENCE_ARTIFACT = None
+
+
+def get_last_reference_artifact() -> ReferenceArtifact | None:
+    return _LAST_REFERENCE_ARTIFACT
+
+
+def unknown_reference_artifact(op_name: str) -> dict[str, object]:
+    return ReferenceArtifact(
+        artifact_kind="unknown",
+        verifier_name=f"verify_{op_name}",
+        path=None,
+        sha256=None,
+        backend="unknown",
+        executed=False,
+    ).to_dict()
 
 
 @dataclass(frozen=True)
@@ -26,6 +79,7 @@ class CudaRunResult:
 
     output: np.ndarray
     sidecars: dict[str, np.ndarray]
+    artifact: ReferenceArtifact | None = None
 
 
 class CudaVerifierError(RuntimeError):
@@ -97,9 +151,30 @@ def run_cuda_ground_truth(
     target_shape=None,
     sidecars=None,
 ):
+    global _LAST_REFERENCE_ARTIFACT
+    _LAST_REFERENCE_ARTIFACT = None
+
     exe = os.path.abspath(os.path.join(CUDA_VERIFY_DIR, f"verify_{op_name}"))
     if not os.path.isfile(exe):
+        _LAST_REFERENCE_ARTIFACT = ReferenceArtifact(
+            artifact_kind="standalone_cuda_verifier",
+            verifier_name=f"verify_{op_name}",
+            path=exe,
+            sha256=None,
+            backend="standalone_cuda_verifier",
+            executed=False,
+        )
         raise CudaVerifierError(op_name, f"missing executable: {exe}")
+
+    exe_sha256 = compute_file_sha256(exe)
+    _LAST_REFERENCE_ARTIFACT = ReferenceArtifact(
+        artifact_kind="standalone_cuda_verifier",
+        verifier_name=f"verify_{op_name}",
+        path=exe,
+        sha256=exe_sha256,
+        backend="standalone_cuda_verifier",
+        executed=False,
+    )
 
     cuda_inputs = list(inputs_f32)
     sidecar_specs = tuple(sidecars or ())
@@ -163,7 +238,18 @@ def run_cuda_ground_truth(
                 "output",
                 stderr,
             )
+
+            verified_artifact = ReferenceArtifact(
+                artifact_kind="standalone_cuda_verifier",
+                verifier_name=f"verify_{op_name}",
+                path=exe,
+                sha256=exe_sha256,
+                backend="standalone_cuda_verifier",
+                executed=True,
+            )
+
             if not sidecar_specs:
+                _LAST_REFERENCE_ARTIFACT = verified_artifact
                 return output
 
             parsed_sidecars = {}
@@ -177,7 +263,8 @@ def run_cuda_ground_truth(
                     f"sidecar {spec.name}",
                     stderr,
                 )
-            return CudaRunResult(output=output, sidecars=parsed_sidecars)
+            _LAST_REFERENCE_ARTIFACT = verified_artifact
+            return CudaRunResult(output=output, sidecars=parsed_sidecars, artifact=verified_artifact)
     except CudaVerifierError:
         raise
     except (OSError, ValueError) as exc:

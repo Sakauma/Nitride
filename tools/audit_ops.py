@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
+import json
+import os
 import re
 import sys
 from collections import Counter
@@ -794,11 +797,528 @@ def strict_failures(infos: list[OperatorInfo], metadata: dict[str, object]) -> l
     return failures
 
 
-def main() -> int:
+EVIDENCE_TIERS = (
+    "registered",
+    "test_planned",
+    "compiled",
+    "simulated",
+    "executed",
+    "target_verified",
+)
+ARTIFACT_TRACKS = (
+    "cpu_c_backend",
+    "standalone_cuda_verifier",
+    "deployment_cuda_runtime",
+)
+_TIER_RANK = {tier: idx for idx, tier in enumerate(EVIDENCE_TIERS)}
+
+
+def _compute_file_sha256(path: str | Path | None) -> str | None:
+    if not path:
+        return None
+    try:
+        file_path = os.path.abspath(str(path))
+        if not os.path.isfile(file_path):
+            return None
+        digest = hashlib.sha256()
+        with open(file_path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _empty_tier_counts() -> dict[str, int]:
+    return {tier: 0 for tier in EVIDENCE_TIERS}
+
+
+def case_matches_op_name(case: dict[str, object], target_name: str) -> bool:
+    case_op = str(case.get("op_name") or "").strip()
+    if not case_op:
+        return False
+    target_norm = normalize_name(target_name)
+    if normalize_name(case_op) == target_norm:
+        return True
+    if target_norm == "CONV" and case_op == "conv2d":
+        op_class = case.get("op_class")
+        if op_class in (None, "Conv"):
+            return True
+    return False
+
+
+def _evaluate_single_case(
+    case: dict[str, object],
+    *,
+    current_run_valid: bool,
+    historical_only: bool,
+) -> dict[str, object]:
+    reasons: list[str] = []
+    status = case.get("status")
+    if status != "passed":
+        reasons.append(f"case_status:{status}")
+
+    it_passed = int(case.get("iterations_passed", 0) or 0)
+    it_req = case.get("iterations_requested")
+    if it_passed <= 0:
+        reasons.append("zero_passed_iterations")
+    elif it_req is not None and it_passed < int(it_req):
+        reasons.append("partial_iterations_passed")
+
+    mode = case.get("comparison_mode")
+    num_samples = int(case.get("numeric_valid_samples", 0) or 0)
+    exact_samples = int(case.get("exact_valid_samples", 0) or 0)
+    if mode == "tolerance":
+        if num_samples <= 0:
+            reasons.append("zero_numeric_valid_samples")
+    elif mode == "exact":
+        if exact_samples <= 0:
+            reasons.append("zero_exact_valid_samples")
+    elif mode == "mixed":
+        if num_samples <= 0:
+            reasons.append("mixed_zero_numeric_valid_samples")
+        if exact_samples <= 0:
+            reasons.append("mixed_zero_exact_valid_samples")
+    else:
+        reasons.append(f"invalid_comparison_mode:{mode}")
+
+    tested = case.get("tested_artifact")
+    if not isinstance(tested, dict):
+        tested = {}
+    t_kind = tested.get("artifact_kind")
+    t_backend = tested.get("actual_backend")
+    t_exec_path = tested.get("execution_path")
+    t_path = tested.get("path")
+    t_sha = tested.get("sha256")
+    t_syms = tested.get("called_symbols")
+
+    if t_kind not in {"cpu_c_backend", "deployment_cuda_runtime"}:
+        reasons.append(f"non_native_execution_path:{t_kind}")
+    if t_exec_path not in {"native_c", "native_cuda_real", "native_cuda_simulated", "target_verified"}:
+        reasons.append(f"invalid_execution_path:{t_exec_path}")
+    if not isinstance(t_syms, list) or len(t_syms) == 0:
+        reasons.append("missing_called_symbols")
+    if t_kind == "cpu_c_backend" and t_backend != "cpu":
+        reasons.append(f"tested_backend_mismatch:{t_kind}:{t_backend}")
+    elif t_kind == "deployment_cuda_runtime" and t_backend not in {"cuda_real", "cuda_simulated", "target_verified"}:
+        reasons.append(f"tested_backend_mismatch:{t_kind}:{t_backend}")
+
+    if not t_path or not t_sha:
+        reasons.append("missing_tested_artifact_hash")
+    else:
+        disk_sha = _compute_file_sha256(str(t_path))
+        if disk_sha is None:
+            reasons.append("missing_tested_artifact_on_disk")
+        elif disk_sha != t_sha:
+            reasons.append("stale_tested_artifact")
+
+    ref = case.get("reference_artifact")
+    if not isinstance(ref, dict):
+        ref = {}
+    r_kind = ref.get("artifact_kind")
+    r_backend = ref.get("backend")
+    r_executed = ref.get("executed")
+    r_path = ref.get("path")
+    r_sha = ref.get("sha256")
+
+    if r_kind != "standalone_cuda_verifier" or r_backend in (None, "", "unknown"):
+        reasons.append(f"invalid_reference_artifact:{r_kind}")
+    if r_executed is not True:
+        reasons.append("reference_artifact_not_executed")
+    if not r_path or not r_sha:
+        reasons.append("missing_reference_artifact_hash")
+    else:
+        ref_disk_sha = _compute_file_sha256(str(r_path))
+        if ref_disk_sha is None:
+            reasons.append("missing_reference_artifact_on_disk")
+        elif ref_disk_sha != r_sha:
+            reasons.append("stale_reference_artifact")
+
+    tested_tier = None
+    ref_tier = None
+    if historical_only:
+        verdict = "historical"
+    elif not current_run_valid:
+        verdict = "degraded"
+    elif reasons:
+        verdict = "degraded"
+    else:
+        if t_backend == "target_verified":
+            tested_tier = "target_verified"
+        elif t_backend == "cuda_simulated":
+            tested_tier = "simulated"
+        else:
+            tested_tier = "executed"
+        ref_tier = "executed"
+        verdict = tested_tier
+
+    return {
+        "case_id": case.get("case_id"),
+        "op_name": case.get("op_name"),
+        "op_class": case.get("op_class"),
+        "op_version": case.get("op_version"),
+        "comparison_mode": mode,
+        "numeric_valid_samples": num_samples,
+        "exact_valid_samples": exact_samples,
+        "status": status,
+        "tested_artifact_kind": t_kind,
+        "tested_actual_backend": t_backend,
+        "tested_execution_path": t_exec_path,
+        "reference_artifact_kind": r_kind,
+        "verdict": verdict,
+        "tested_tier": tested_tier,
+        "reference_tier": ref_tier,
+        "degrade_reasons": reasons,
+    }
+
+
+def evaluate_runtime_evidence(
+    evidence_path: str | Path | None,
+    *,
+    expected_run_id: str | None = None,
+    expected_ops: list[str] | None = None,
+    require_full_plan: bool = False,
+) -> dict[str, object]:
+    if evidence_path is None:
+        return {
+            "evidence_path": None,
+            "present": False,
+            "run_id": None,
+            "expected_run_id": expected_run_id,
+            "completion_status": None,
+            "current_run_valid": False,
+            "historical_only": False,
+            "run_downgrade_reasons": ["no_evidence_provided"],
+            "selected_ops": [],
+            "cases": [],
+        }
+
+    path = Path(evidence_path)
+    if not path.is_file():
+        return {
+            "evidence_path": str(path),
+            "present": False,
+            "run_id": None,
+            "expected_run_id": expected_run_id,
+            "completion_status": None,
+            "current_run_valid": False,
+            "historical_only": False,
+            "run_downgrade_reasons": ["missing_evidence_file"],
+            "selected_ops": [],
+            "cases": [],
+        }
+
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {
+            "evidence_path": str(path),
+            "present": True,
+            "run_id": None,
+            "expected_run_id": expected_run_id,
+            "completion_status": None,
+            "current_run_valid": False,
+            "historical_only": False,
+            "run_downgrade_reasons": [f"unreadable_evidence_json:{exc}"],
+            "selected_ops": [],
+            "cases": [],
+        }
+
+    if not isinstance(report, dict):
+        return {
+            "evidence_path": str(path),
+            "present": True,
+            "run_id": None,
+            "expected_run_id": expected_run_id,
+            "completion_status": None,
+            "current_run_valid": False,
+            "historical_only": False,
+            "run_downgrade_reasons": ["invalid_evidence_root_type"],
+            "selected_ops": [],
+            "cases": [],
+        }
+
+    run_id = report.get("run_id")
+    completion_status = report.get("completion_status")
+    raw_cases = report.get("cases")
+    selected_ops = report.get("selected_ops")
+    requested_ops = report.get("requested_ops")
+    planned_count = report.get("planned_case_count")
+    completed_count = report.get("completed_case_count")
+
+    run_reasons: list[str] = []
+    historical_only = False
+
+    if not isinstance(run_id, str) or not run_id.strip():
+        run_reasons.append("missing_run_id")
+    if expected_run_id is not None and run_id != expected_run_id:
+        historical_only = True
+        run_reasons.append("run_id_mismatch")
+
+    if completion_status not in {"completed", "completed_with_failures"}:
+        run_reasons.append(f"incomplete_run:{completion_status}")
+
+    if not isinstance(raw_cases, list):
+        run_reasons.append("missing_cases_list")
+        raw_cases = []
+    else:
+        if planned_count is not None:
+            if int(planned_count) <= 0:
+                run_reasons.append("empty_planned_cases")
+            if len(raw_cases) < int(planned_count):
+                run_reasons.append("incomplete_case_count")
+        if completed_count is not None and planned_count is not None:
+            if int(completed_count) < int(planned_count):
+                run_reasons.append("incomplete_completed_case_count")
+
+    if expected_ops is not None and len(expected_ops) > 0:
+        expected_norm = {normalize_name(op) for op in expected_ops}
+        actual_selected = (
+            {normalize_name(str(op)) for op in selected_ops}
+            if isinstance(selected_ops, list)
+            else set()
+        )
+        if actual_selected != expected_norm:
+            run_reasons.append("selected_plan_mismatch")
+    elif require_full_plan:
+        if requested_ops:
+            run_reasons.append("selected_plan_subset_not_full")
+
+    current_run_valid = len(run_reasons) == 0
+
+    evaluated_cases = [
+        _evaluate_single_case(
+            case if isinstance(case, dict) else {},
+            current_run_valid=current_run_valid,
+            historical_only=historical_only,
+        )
+        for case in raw_cases
+    ]
+
+    return {
+        "evidence_path": str(path),
+        "present": True,
+        "run_id": run_id,
+        "expected_run_id": expected_run_id,
+        "timestamp_utc": report.get("timestamp_utc"),
+        "onnx_version": report.get("onnx_version"),
+        "completion_status": completion_status,
+        "current_run_valid": current_run_valid,
+        "historical_only": historical_only,
+        "run_downgrade_reasons": run_reasons,
+        "selected_ops": list(selected_ops) if isinstance(selected_ops, list) else [],
+        "planned_case_count": planned_count,
+        "completed_case_count": completed_count,
+        "cases": evaluated_cases,
+    }
+
+
+def _static_tracks_for_operator(
+    info: OperatorInfo,
+    *,
+    cpu_lib_present: bool,
+    cuda_runtime_present: bool,
+    compiled_verifiers: set[str],
+) -> dict[str, str]:
+    impl_ready = info.has_forward and info.has_forward_shape and info.import_supported
+    planned_any = bool(
+        info.numerical_planned or info.cuda_verified or (info.class_name in PYTEST_SEMANTIC_COVERAGE)
+    )
+    has_compiled_verifier = bool(aliases_for(info.class_name) & compiled_verifiers)
+
+    if impl_ready and info.c_runtime_functions and cpu_lib_present:
+        cpu_tier = "compiled"
+    elif planned_any:
+        cpu_tier = "test_planned"
+    else:
+        cpu_tier = "registered"
+
+    if info.cuda_verified and has_compiled_verifier:
+        verifier_tier = "compiled"
+    elif info.cuda_verified or info.numerical_planned:
+        verifier_tier = "test_planned"
+    else:
+        verifier_tier = "registered"
+
+    if impl_ready and info.c_runtime_functions and cuda_runtime_present:
+        deploy_tier = "compiled"
+    elif planned_any:
+        deploy_tier = "test_planned"
+    else:
+        deploy_tier = "registered"
+
+    return {
+        "cpu_c_backend": cpu_tier,
+        "standalone_cuda_verifier": verifier_tier,
+        "deployment_cuda_runtime": deploy_tier,
+    }
+
+
+def aggregate_op_runtime_evidence(
+    target_name: str,
+    evaluated: dict[str, object],
+    static_tracks: dict[str, str],
+) -> dict[str, object]:
+    matching_cases = [
+        case for case in evaluated.get("cases", []) if case_matches_op_name(case, target_name)
+    ]
+    tracks = dict(static_tracks)
+
+    if not matching_cases:
+        runtime_status = "unverified"
+        degrade_reasons: list[str] = []
+    elif evaluated.get("historical_only"):
+        runtime_status = "historical"
+        degrade_reasons = list(evaluated.get("run_downgrade_reasons", []))
+    elif not evaluated.get("current_run_valid"):
+        runtime_status = "degraded"
+        degrade_reasons = list(evaluated.get("run_downgrade_reasons", []))
+    else:
+        degraded_cases = [
+            c for c in matching_cases if c.get("verdict") not in {"simulated", "executed", "target_verified"}
+        ]
+        if degraded_cases:
+            runtime_status = "degraded"
+            degrade_reasons = sorted(
+                {reason for c in degraded_cases for reason in (c.get("degrade_reasons") or [])}
+            )
+        else:
+            degrade_reasons = []
+            track_tiers: dict[str, list[str]] = {}
+            for c in matching_cases:
+                t_kind = c.get("tested_artifact_kind")
+                t_tier = c.get("tested_tier")
+                if t_kind in tracks and t_tier in _TIER_RANK:
+                    track_tiers.setdefault(t_kind, []).append(t_tier)
+                r_tier = c.get("reference_tier")
+                if r_tier in _TIER_RANK:
+                    track_tiers.setdefault("standalone_cuda_verifier", []).append(r_tier)
+            for track_name, observed_tiers in track_tiers.items():
+                best_safe = min(observed_tiers, key=lambda tier: _TIER_RANK[tier])
+                if _TIER_RANK[best_safe] > _TIER_RANK[tracks[track_name]]:
+                    tracks[track_name] = best_safe
+            tested_tiers_all = [
+                c["tested_tier"] for c in matching_cases if c.get("tested_tier") in _TIER_RANK
+            ]
+            runtime_status = (
+                min(tested_tiers_all, key=lambda tier: _TIER_RANK[tier])
+                if tested_tiers_all
+                else "unverified"
+            )
+
+    overall_tier = max(tracks.values(), key=lambda tier: _TIER_RANK[tier])
+    return {
+        "static_tier": max(static_tracks.values(), key=lambda tier: _TIER_RANK[tier]),
+        "tier": overall_tier,
+        "runtime_status": runtime_status,
+        "tracks": tracks,
+        "degrade_reasons": degrade_reasons,
+        "matched_case_count": len(matching_cases),
+        "cases": matching_cases,
+    }
+
+
+def build_tiered_audit_report(
+    infos: list[OperatorInfo] | None = None,
+    metadata: dict[str, object] | None = None,
+    *,
+    evidence_path: str | Path | None = None,
+    expected_run_id: str | None = None,
+    expected_ops: list[str] | None = None,
+    require_full_plan: bool = False,
+    cuda_dir: str | Path | None = None,
+) -> dict[str, object]:
+    if infos is None or metadata is None:
+        infos, metadata = audit()
+
+    evaluated = evaluate_runtime_evidence(
+        evidence_path,
+        expected_run_id=expected_run_id,
+        expected_ops=expected_ops,
+        require_full_plan=require_full_plan,
+    )
+
+    cpu_lib_present = (ROOT / "tensor_ops.so").is_file() or (ROOT / "nn" / "tensor_ops.so").is_file()
+    cuda_runtime_present = (ROOT / "tensor_ops_cuda.so").is_file() or (ROOT / "nn" / "tensor_ops_cuda.so").is_file()
+    verifier_root = Path(cuda_dir) if cuda_dir is not None else (ROOT / "cache")
+    compiled_verifiers: set[str] = set()
+    if verifier_root.is_dir():
+        for entry in verifier_root.glob("verify_*"):
+            if entry.is_file() and os.access(entry, os.X_OK):
+                compiled_verifiers.add(entry.name.removeprefix("verify_"))
+
+    overall_counts = _empty_tier_counts()
+    track_counts = {track: _empty_tier_counts() for track in ARTIFACT_TRACKS}
+    track_executed_ops = {track: [] for track in ARTIFACT_TRACKS}
+    track_simulated_ops = {track: [] for track in ARTIFACT_TRACKS}
+    operator_entries = []
+
+    for info in infos:
+        static_tracks = _static_tracks_for_operator(
+            info,
+            cpu_lib_present=cpu_lib_present,
+            cuda_runtime_present=cuda_runtime_present,
+            compiled_verifiers=compiled_verifiers,
+        )
+        agg = aggregate_op_runtime_evidence(info.class_name, evaluated, static_tracks)
+        overall_counts[agg["tier"]] += 1
+        for track in ARTIFACT_TRACKS:
+            t_tier = agg["tracks"][track]
+            track_counts[track][t_tier] += 1
+            if t_tier == "executed":
+                track_executed_ops[track].append(info.class_name)
+            elif t_tier == "simulated":
+                track_simulated_ops[track].append(info.class_name)
+        operator_entries.append(
+            {
+                "class_name": info.class_name,
+                "static_status": info.status,
+                "static_tier": agg["static_tier"],
+                "tier": agg["tier"],
+                "runtime_status": agg["runtime_status"],
+                "tracks": agg["tracks"],
+                "degrade_reasons": agg["degrade_reasons"],
+                "matched_case_count": agg["matched_case_count"],
+                "cases": agg["cases"],
+            }
+        )
+
+    return {
+        "schema_version": 1,
+        "operator_class_count": len(infos),
+        "tier_counts": overall_counts,
+        "artifact_tracks": {
+            track: {
+                "tier_counts": track_counts[track],
+                "simulated_operators": sorted(track_simulated_ops[track]),
+                "executed_operators": sorted(track_executed_ops[track]),
+            }
+            for track in ARTIFACT_TRACKS
+        },
+        "run_metadata": {
+            key: evaluated[key]
+            for key in (
+                "evidence_path",
+                "present",
+                "run_id",
+                "expected_run_id",
+                "completion_status",
+                "current_run_valid",
+                "historical_only",
+                "run_downgrade_reasons",
+                "selected_ops",
+            )
+            if key in evaluated
+        },
+        "operators": operator_entries,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit operator implementation and verification coverage.")
     parser.add_argument(
         "--output",
-        default="docs/reports/operator_coverage.md",
+        default=None,
         help="Markdown report path, relative to the repository root unless absolute.",
     )
     parser.add_argument(
@@ -811,18 +1331,86 @@ def main() -> int:
         action="store_true",
         help="Run the audit without writing the Markdown report. Useful for gates that must leave git-tracked reports untouched.",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--evidence",
+        help="Optional path to a per-case numerical evidence JSON report for 6-tier runtime coverage evaluation.",
+    )
+    parser.add_argument(
+        "--tiered-json",
+        help="Optional path to write the explicit 6-tier runtime evidence summary JSON.",
+    )
+    parser.add_argument(
+        "--expected-run-id",
+        help="Optional run_id that --evidence must match to be accepted as current-run execution.",
+    )
+    parser.add_argument(
+        "--expected-op",
+        action="append",
+        help="Optional expected op name in the selected plan for --evidence validation. Can be repeated.",
+    )
+    parser.add_argument(
+        "--require-full-plan",
+        action="store_true",
+        help="Require --evidence to come from a full (unfiltered) numerical plan run.",
+    )
+    parser.add_argument(
+        "--cuda-dir",
+        help="Optional directory containing compiled verify_* standalone CUDA verifier binaries.",
+    )
+    parser.add_argument(
+        "--strict-evidence",
+        action="store_true",
+        help="Fail if --evidence does not validate as a completed current run.",
+    )
+    args = parser.parse_args(argv)
 
     infos, metadata = audit()
-    output = Path(args.output)
+    explicit_output = args.output is not None
+    write_markdown = (not args.no_output) and (explicit_output or not (args.evidence or args.tiered_json))
+    output = Path(args.output if explicit_output else "docs/reports/operator_coverage.md")
     if not output.is_absolute():
         output = ROOT / output
-    if args.no_output:
-        print("Skipped writing operator coverage report.")
+    if not write_markdown:
+        if args.no_output:
+            print("Skipped writing operator coverage report.")
     else:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(render_markdown(infos, metadata, strict=args.strict), encoding="utf-8")
         print(f"Wrote {output}")
+
+    if args.evidence or args.tiered_json:
+        tiered = build_tiered_audit_report(
+            infos,
+            metadata,
+            evidence_path=args.evidence,
+            expected_run_id=args.expected_run_id,
+            expected_ops=args.expected_op,
+            require_full_plan=args.require_full_plan,
+            cuda_dir=args.cuda_dir,
+        )
+        if args.tiered_json:
+            tiered_path = Path(args.tiered_json)
+            if not tiered_path.is_absolute():
+                tiered_path = ROOT / tiered_path
+            tiered_path.parent.mkdir(parents=True, exist_ok=True)
+            tiered_path.write_text(json.dumps(tiered, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            print(f"Wrote tiered audit report: {tiered_path}")
+        run_meta = tiered["run_metadata"]
+        print(
+            "Tiered runtime summary: "
+            f"current_run_valid={run_meta['current_run_valid']} "
+            f"historical_only={run_meta['historical_only']} "
+            f"cpu_c_executed={tiered['artifact_tracks']['cpu_c_backend']['tier_counts']['executed']} "
+            f"standalone_verifier_executed={tiered['artifact_tracks']['standalone_cuda_verifier']['tier_counts']['executed']} "
+            f"deployment_cuda_executed={tiered['artifact_tracks']['deployment_cuda_runtime']['tier_counts']['executed']}"
+        )
+        if args.strict_evidence and not run_meta["current_run_valid"]:
+            print(
+                f"ERROR: runtime evidence failed validation: {run_meta['run_downgrade_reasons']}",
+                file=sys.stderr,
+            )
+            return 1
+
     if args.strict:
         failures = strict_failures(infos, metadata)
         if failures:

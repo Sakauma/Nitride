@@ -12,12 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import os
+
 from tools.audit_ops import (
+    ARTIFACT_TRACKS,
     DEEP_SEMANTIC_PYTEST_COVERAGE,
+    EVIDENCE_TIERS,
     PYTHON_ORCHESTRATION_RUNTIME,
     REFERENCE_PARITY_PYTEST_COVERAGE,
     OperatorInfo,
+    aggregate_op_runtime_evidence,
+    aliases_for,
     audit,
+    evaluate_runtime_evidence,
     normalize_name,
     parse_import_supported_raw_ops,
     parse_import_supported_ops,
@@ -207,16 +214,166 @@ def render_markdown(payload: dict[str, object], failures: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_tiered_matrix(
+    *,
+    evidence_path: str | Path | None = None,
+    expected_run_id: str | None = None,
+    expected_ops: list[str] | None = None,
+    require_full_plan: bool = False,
+    cuda_dir: str | Path | None = None,
+) -> dict[str, object]:
+    payload, failures = build_matrix()
+    evaluated = evaluate_runtime_evidence(
+        evidence_path,
+        expected_run_id=expected_run_id,
+        expected_ops=expected_ops,
+        require_full_plan=require_full_plan,
+    )
+
+    cpu_lib_present = (ROOT / "tensor_ops.so").is_file() or (ROOT / "nn" / "tensor_ops.so").is_file()
+    cuda_runtime_present = (ROOT / "tensor_ops_cuda.so").is_file() or (ROOT / "nn" / "tensor_ops_cuda.so").is_file()
+    verifier_root = Path(cuda_dir) if cuda_dir is not None else (ROOT / "cache")
+    compiled_verifiers: set[str] = set()
+    if verifier_root.is_dir():
+        for entry in verifier_root.glob("verify_*"):
+            if entry.is_file() and os.access(entry, os.X_OK):
+                compiled_verifiers.add(entry.name.removeprefix("verify_"))
+
+    overall_counts = {tier: 0 for tier in EVIDENCE_TIERS}
+    track_counts = {track: {tier: 0 for tier in EVIDENCE_TIERS} for track in ARTIFACT_TRACKS}
+    track_executed_ops = {track: [] for track in ARTIFACT_TRACKS}
+    track_simulated_ops = {track: [] for track in ARTIFACT_TRACKS}
+
+    tiered_rows = []
+    for row in payload["rows"]:
+        op_type = str(row["op_type"])
+        direct_classes = list(row["direct_operator_classes"])
+        evidence_set = set(row["semantic_evidence"])
+        has_direct_c = bool(direct_classes) and ("c_runtime" in evidence_set)
+        has_direct_verifier = bool(direct_classes) and ("cuda_verifier" in evidence_set)
+        has_direct_plan = bool(direct_classes) and (
+            "numerical_plan" in evidence_set
+            or "onnx_reference_pytest" in evidence_set
+            or "deep_semantic_pytest" in evidence_set
+            or "python_orchestration" in evidence_set
+        )
+        direct_aliases = set()
+        for cls_name in direct_classes:
+            direct_aliases.update(aliases_for(cls_name))
+
+        cpu_static = "compiled" if (has_direct_c and cpu_lib_present) else ("test_planned" if has_direct_plan else "registered")
+        verifier_static = (
+            "compiled"
+            if (has_direct_verifier and bool(direct_aliases & compiled_verifiers))
+            else ("test_planned" if has_direct_verifier else "registered")
+        )
+        deploy_static = (
+            "compiled"
+            if (has_direct_c and cuda_runtime_present)
+            else ("test_planned" if has_direct_plan else "registered")
+        )
+        static_tracks = {
+            "cpu_c_backend": cpu_static,
+            "standalone_cuda_verifier": verifier_static,
+            "deployment_cuda_runtime": deploy_static,
+        }
+
+        # Direct exact op_type matching ONLY — never propagate runtime evidence across semantic_alias!
+        agg = aggregate_op_runtime_evidence(op_type, evaluated, static_tracks)
+        overall_counts[agg["tier"]] += 1
+        for track in ARTIFACT_TRACKS:
+            t_tier = agg["tracks"][track]
+            track_counts[track][t_tier] += 1
+            if t_tier == "executed":
+                track_executed_ops[track].append(op_type)
+            elif t_tier == "simulated":
+                track_simulated_ops[track].append(op_type)
+
+        tiered_rows.append(
+            {
+                "op_type": op_type,
+                "since_version": row["since_version"],
+                "deprecated": row["deprecated"],
+                "semantic_alias": row["semantic_alias"],
+                "direct_operator_classes": direct_classes,
+                "static_coverage_status": "static_covered" if row["status"] == "verified" else row["status"],
+                "static_tier": agg["static_tier"],
+                "tier": agg["tier"],
+                "runtime_evidence": agg["runtime_status"],
+                "tracks": agg["tracks"],
+                "degrade_reasons": agg["degrade_reasons"],
+                "matched_case_count": agg["matched_case_count"],
+            }
+        )
+
+    return {
+        "schema_version": 1,
+        "generated_at": payload["generated_at"],
+        "official_onnx_latest_count": payload["official_onnx_latest_count"],
+        "static_covered_count": payload["verified_count"],
+        "static_failures": failures,
+        "runtime_executed_pass_count": sum(
+            1 for r in tiered_rows if r["runtime_evidence"] in {"executed", "target_verified"}
+        ),
+        "tier_counts": overall_counts,
+        "artifact_tracks": {
+            track: {
+                "tier_counts": track_counts[track],
+                "simulated_ops": sorted(track_simulated_ops[track]),
+                "executed_ops": sorted(track_executed_ops[track]),
+            }
+            for track in ARTIFACT_TRACKS
+        },
+        "run_metadata": {
+            key: evaluated[key]
+            for key in (
+                "evidence_path",
+                "present",
+                "run_id",
+                "expected_run_id",
+                "completion_status",
+                "current_run_valid",
+                "historical_only",
+                "run_downgrade_reasons",
+                "selected_ops",
+            )
+            if key in evaluated
+        },
+        "rows": tiered_rows,
+    }
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build an ONNX official operator semantic coverage matrix.")
     parser.add_argument("--json", default=str(DEFAULT_JSON), help="Path to write the matrix JSON.")
     parser.add_argument("--markdown", default=str(DEFAULT_MARKDOWN), help="Path to write the matrix Markdown report.")
     parser.add_argument("--check", action="store_true", help="Fail if any latest official op lacks semantic evidence.")
+    parser.add_argument("--evidence", help="Optional path to a per-case numerical evidence JSON report.")
+    parser.add_argument("--tiered-json", help="Optional path to write the explicit 6-tier runtime coverage matrix JSON.")
+    parser.add_argument("--expected-run-id", help="Optional expected run_id for --evidence validation.")
+    parser.add_argument("--expected-op", action="append", help="Optional expected op name for --evidence validation.")
+    parser.add_argument("--cuda-dir", help="Optional directory containing compiled verify_* CUDA verifiers.")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.evidence or args.tiered_json:
+        tiered_payload = build_tiered_matrix(
+            evidence_path=args.evidence,
+            expected_run_id=args.expected_run_id,
+            expected_ops=args.expected_op,
+            cuda_dir=args.cuda_dir,
+        )
+        if args.tiered_json:
+            tiered_path = Path(args.tiered_json)
+            tiered_path.parent.mkdir(parents=True, exist_ok=True)
+            tiered_path.write_text(json.dumps(tiered_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            print(f"Wrote tiered ONNX semantic matrix JSON: {tiered_path}")
+        else:
+            print(json.dumps(tiered_payload, indent=2, sort_keys=True))
+        return 0
+
     payload, failures = build_matrix()
     if args.check and failures:
         for failure in failures:

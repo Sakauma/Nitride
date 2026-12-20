@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,14 +80,25 @@ def build_steps(args: argparse.Namespace, root: Path) -> list[Step]:
             model_suite_command.append("--keep-artifacts")
         core_steps.insert(3, Step("run representative model suite", model_suite_command))
     if not getattr(args, "skip_audit", False):
-        core_steps.insert(3, Step("audit strict operator coverage", [_python(), "tools/audit_ops.py", "--strict", "--no-output"]))
+        core_steps.insert(
+            3,
+            Step("audit strict static operator coverage", [_python(), "tools/audit_ops.py", "--strict", "--no-output"]),
+        )
     steps.extend(core_steps)
+
+    run_id = getattr(args, "run_id", None) or uuid.uuid4().hex
+    report_json = getattr(args, "evidence_report", None) or "result/numerical_evidence.json"
+    tiered_summary = getattr(args, "tiered_summary", None) or "result/runtime_evidence_summary.json"
 
     if not args.skip_cuda and not args.skip_numerical:
         numerical_command = [
             _python(),
             "tools/cli.py",
             "numerical",
+            "--report-json",
+            str(report_json),
+            "--run-id",
+            str(run_id),
             "--iterations",
             str(args.iterations),
             "--skip-plots",
@@ -95,7 +107,46 @@ def build_steps(args: argparse.Namespace, root: Path) -> list[Step]:
             numerical_command.extend(["--op", op_name])
         steps.append(Step("run numerical correctness checks", numerical_command))
 
+        summary_command = [
+            _python(),
+            "tools/audit_ops.py",
+            "--no-output",
+            "--evidence",
+            str(report_json),
+            "--expected-run-id",
+            str(run_id),
+            "--tiered-json",
+            str(tiered_summary),
+            "--strict-evidence",
+        ]
+        if args.op:
+            for op_name in args.op:
+                summary_command.extend(["--expected-op", op_name])
+        else:
+            summary_command.append("--require-full-plan")
+        steps.append(Step("summarize runtime numerical evidence", summary_command))
+
     return steps
+
+
+def verify_runtime_evidence_for_run(
+    report_path: str | Path,
+    *,
+    expected_run_id: str,
+    expected_ops: list[str] | None = None,
+    require_full_plan: bool = False,
+) -> dict[str, object]:
+    root_str = str(repo_root())
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
+    from tools.audit_ops import evaluate_runtime_evidence
+
+    return evaluate_runtime_evidence(
+        report_path,
+        expected_run_id=expected_run_id,
+        expected_ops=expected_ops,
+        require_full_plan=require_full_plan,
+    )
 
 
 def _assert_under_root(root: Path, target: Path) -> None:
@@ -169,12 +220,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip-model-suite", action="store_true", help="Skip representative ONNX model smoke checks.")
     parser.add_argument("--keep-artifacts", action="store_true", help="Keep generated build and verification artifacts.")
     parser.add_argument("--no-clean-before", action="store_true", help="Do not remove generated artifacts before running.")
+    parser.add_argument("--run-id", help="Explicit run identifier bound to this verification run and its numerical evidence JSON.")
+    parser.add_argument("--evidence-report", default="result/numerical_evidence.json", help="Path for per-case numerical evidence JSON.")
+    parser.add_argument("--tiered-summary", default="result/runtime_evidence_summary.json", help="Path for post-numerical tiered runtime summary JSON.")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     root = repo_root()
+
+    if not getattr(args, "run_id", None):
+        args.run_id = uuid.uuid4().hex
 
     if not args.no_clean_before:
         cleanup_artifacts(root)
