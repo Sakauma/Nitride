@@ -1488,6 +1488,16 @@ static int crt_otplan_prepare_states(CudaOTPlanContext* ctx, int is_static_exec)
     return 1;
 }
 
+static inline bool crt_otplan_slot_is_direct_output(const CudaOTPlanContext* ctx, int s) {
+    if (!ctx || s < 0 || (uint32_t)s >= ctx->num_slots) return false;
+    for (uint32_t i = 0; i < ctx->num_inputs; ++i) {
+        if (ctx->input_slots[i] == s) return false;
+    }
+    uint8_t sk = ctx->slot_kinds[(size_t)s];
+    if (sk == OTPLAN_STORAGE_CONSTANT_BLOB || otplan_is_state_storage_kind(sk)) return false;
+    return true;
+}
+
 static void crt_otplan_commit_states(CudaOTPlanContext* ctx) {
     if (!ctx || ctx->states.empty()) return;
     int updated_seq = -1;
@@ -1498,7 +1508,21 @@ static void crt_otplan_commit_states(CudaOTPlanContext* ctx) {
             if (ns >= 0 && (uint32_t)ns < ctx->num_slots) {
                 size_t nb = ctx->slots[(size_t)ns].size * otplan_dt_itemsize(ctx->slots[(size_t)ns].dtype);
                 if (nb <= sb.cap_bytes && ctx->slots[(size_t)ns].data) {
-                    if (!sb.dev_ptr && nb > 0 && ctx->slots[(size_t)ns].data != sb.data_ptr()) memcpy(sb.data_ptr(), ctx->slots[(size_t)ns].data, nb);
+                    if (!sb.in_place_alias && nb > 0 && ctx->slots[(size_t)ns].data != sb.data_ptr()) {
+                        if (sb.dev_ptr) {
+                            CrtWorkspace& ws = crt_workspace();
+                            std::lock_guard<std::mutex> lock(ws.mtx);
+#if defined(__CUDACC__)
+                            if (ws.stream_ready) cudaStreamSynchronize(ws.stream);
+                            cudaMemcpy(sb.dev_ptr, ctx->slots[(size_t)ns].data, nb, cudaMemcpyHostToDevice);
+#else
+                            memcpy(sb.dev_ptr, ctx->slots[(size_t)ns].data, nb);
+#endif
+                        }
+                        if (sb.data_ptr()) {
+                            memcpy(sb.data_ptr(), ctx->slots[(size_t)ns].data, nb);
+                        }
+                    }
                     ctx->slots[(size_t)ps].ndim = ctx->slots[(size_t)ns].ndim;
                     ctx->slots[(size_t)ps].size = ctx->slots[(size_t)ns].size;
                     for (int d = 0; d < ctx->slots[(size_t)ns].ndim; ++d) {
@@ -1512,8 +1536,20 @@ static void crt_otplan_commit_states(CudaOTPlanContext* ctx) {
                 size_t nb = ctx->slots[(size_t)ns].size * otplan_dt_itemsize(ctx->slots[(size_t)ns].dtype);
                 if (nb <= sb.cap_bytes && ctx->slots[(size_t)ns].data &&
                     (sb.max_seq_len <= 0 || new_seq <= sb.max_seq_len)) {
-                    if (!sb.in_place_alias && !sb.dev_ptr && nb > 0 && ctx->slots[(size_t)ns].data != sb.data_ptr()) {
-                        memcpy(sb.data_ptr(), ctx->slots[(size_t)ns].data, nb);
+                    if (!sb.in_place_alias && nb > 0 && ctx->slots[(size_t)ns].data != sb.data_ptr()) {
+                        if (sb.dev_ptr) {
+                            CrtWorkspace& ws = crt_workspace();
+                            std::lock_guard<std::mutex> lock(ws.mtx);
+#if defined(__CUDACC__)
+                            if (ws.stream_ready) cudaStreamSynchronize(ws.stream);
+                            cudaMemcpy(sb.dev_ptr, ctx->slots[(size_t)ns].data, nb, cudaMemcpyHostToDevice);
+#else
+                            memcpy(sb.dev_ptr, ctx->slots[(size_t)ns].data, nb);
+#endif
+                        }
+                        if (sb.data_ptr()) {
+                            memcpy(sb.data_ptr(), ctx->slots[(size_t)ns].data, nb);
+                        }
                     }
                     ctx->slots[(size_t)ps].ndim = 4;
                     for (int d = 0; d < 4; ++d) ctx->slots[(size_t)ps].shape[d] = ctx->slots[(size_t)ns].shape[d];
@@ -1782,7 +1818,16 @@ static CudaOTPlanContext* crt_otplan_parse_internal(const void* data, size_t siz
             ctx->slots[s].data = &ctx->dummy_word;
         }
     }
-    ctx->exec_output_slots = ctx->output_slots;
+    ctx->exec_output_slots.clear();
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        int s = ctx->output_slots[o];
+        if (!crt_otplan_slot_is_direct_output(ctx, s)) continue;
+        bool seen = false;
+        for (int eo : ctx->exec_output_slots) {
+            if (eo == s) { seen = true; break; }
+        }
+        if (!seen) ctx->exec_output_slots.push_back(s);
+    }
     {
         CrtWorkspace& ws = crt_workspace();
         std::lock_guard<std::mutex> lock(ws.mtx);
@@ -1829,7 +1874,7 @@ static CudaOTPlanContext* crt_otplan_parse_internal(const void* data, size_t siz
                     ctx->slots[(size_t)sb.present_slot].data = sb.data_ptr();
                 }
             }
-            if (!sb.in_place_alias && sb.present_slot >= 0 && (uint32_t)sb.present_slot < ctx->num_slots) {
+            if (!sb.in_place_alias && crt_otplan_slot_is_direct_output(ctx, sb.present_slot)) {
                 bool found = false;
                 for (int eo : ctx->exec_output_slots) {
                     if (eo == sb.present_slot) { found = true; break; }
@@ -2085,6 +2130,148 @@ static int crt_otplan_run_with_hooks(CudaOTPlanContext* ctx) {
     return 1;
 }
 
+static int crt_otplan_snapshot_state_slot(const CudaOTPlanContext* ctx, int slot, size_t nbytes, uint8_t* dst) {
+    if (!ctx || slot < 0 || (uint32_t)slot >= ctx->num_slots || nbytes == 0 || !dst) return 1;
+    const CudaOTPlanStateBinding* sb = nullptr;
+    for (const auto& cand : ctx->states) {
+        if (cand.past_slot == slot) {
+            sb = &cand;
+            break;
+        }
+    }
+    const Tensor* t = &ctx->slots[(size_t)slot];
+    bool strided_kv = (
+        sb && sb->kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ && sb->in_place_alias &&
+        t->ndim == 4 && t->shape && sb->max_seq_len >= t->shape[2]
+    );
+    if (sb && sb->dev_ptr) {
+        CrtWorkspace& ws = crt_workspace();
+        std::lock_guard<std::mutex> lock(ws.mtx);
+#if defined(__CUDACC__)
+        if (ws.stream_ready && cudaStreamSynchronize(ws.stream) != cudaSuccess) return 0;
+#endif
+        if (strided_kv) {
+            int B = t->shape[0], kvh = t->shape[1], cur_s = t->shape[2], dim = t->shape[3];
+            size_t tok_b = (size_t)dim * otplan_dt_itemsize(t->dtype);
+            size_t copy_b = (size_t)cur_s * tok_b;
+            size_t head_stride_b = (size_t)sb->max_seq_len * tok_b;
+            int bh_total = B * kvh;
+            for (int bh = 0; bh < bh_total; ++bh) {
+#if defined(__CUDACC__)
+                if (cudaMemcpy(dst + (size_t)bh * copy_b,
+                               (const uint8_t*)sb->dev_ptr + (size_t)bh * head_stride_b,
+                               copy_b, cudaMemcpyDeviceToHost) != cudaSuccess) {
+                    return 0;
+                }
+#else
+                memcpy(dst + (size_t)bh * copy_b,
+                       (const uint8_t*)sb->dev_ptr + (size_t)bh * head_stride_b,
+                       copy_b);
+#endif
+            }
+        } else {
+#if defined(__CUDACC__)
+            if (cudaMemcpy(dst, sb->dev_ptr, nbytes, cudaMemcpyDeviceToHost) != cudaSuccess) return 0;
+#else
+            memcpy(dst, sb->dev_ptr, nbytes);
+#endif
+        }
+        return 1;
+    }
+    if (sb && sb->data_ptr()) {
+        if (sb->uma_ptr) {
+            CrtWorkspace& ws = crt_workspace();
+            std::lock_guard<std::mutex> lock(ws.mtx);
+#if defined(__CUDACC__)
+            if (ws.stream_ready && cudaStreamSynchronize(ws.stream) != cudaSuccess) return 0;
+#endif
+        }
+        if (strided_kv) {
+            otplan_copy_strided_kv_host(dst, sb->data_ptr(), t, sb->max_seq_len);
+        } else {
+            memcpy(dst, sb->data_ptr(), nbytes);
+        }
+        return 1;
+    }
+    if (t->data) {
+        memcpy(dst, t->data, nbytes);
+    } else {
+        memset(dst, 0, nbytes);
+    }
+    return 1;
+}
+
+static int crt_otplan_run_outputs_and_commit(
+    CudaOTPlanContext* ctx,
+    void* const* output_buffers,
+    int check_static_cap,
+    int* output_ndims,
+    int* const* output_shapes,
+    size_t* output_nbytes
+) {
+    if (!ctx) return 0;
+    if (ctx->num_outputs > 0 && !output_buffers) return 0;
+
+    OTPlanOutSlotPlan plan;
+    if (!otplan_classify_output_slots(
+            &plan, ctx->num_slots, ctx->num_inputs,
+            ctx->input_slots.empty() ? nullptr : ctx->input_slots.data(),
+            ctx->num_outputs,
+            ctx->output_slots.empty() ? nullptr : ctx->output_slots.data(),
+            ctx->slots.data(), ctx->slot_kinds.data())) {
+        return 0;
+    }
+
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        OTPlanOutSlotEntry* e = &plan.entries[o];
+        if (check_static_cap && e->nbytes > (size_t)ctx->outputs[o].nbytes) {
+            otplan_free_output_plan(&plan);
+            return 0;
+        }
+        if (e->nbytes > 0 && !output_buffers[o]) {
+            otplan_free_output_plan(&plan);
+            return 0;
+        }
+        if (e->kind == OTPLAN_OUT_KIND_STATE && e->nbytes > 0) {
+            e->snap_buf = (uint8_t*)malloc(e->nbytes);
+            if (!e->snap_buf || !crt_otplan_snapshot_state_slot(ctx, e->slot, e->nbytes, e->snap_buf)) {
+                otplan_free_output_plan(&plan);
+                return 0;
+            }
+        }
+    }
+
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        const OTPlanOutSlotEntry* e = &plan.entries[o];
+        if (e->kind == OTPLAN_OUT_KIND_DIRECT) {
+            ctx->slots[(size_t)e->slot].data = (e->nbytes > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
+        }
+    }
+
+    int ok = crt_otplan_run_with_hooks(ctx);
+    if (!ok) {
+        otplan_free_output_plan(&plan);
+        return 0;
+    }
+
+    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
+        const OTPlanOutSlotEntry* e = &plan.entries[o];
+        const Tensor* t = &ctx->slots[(size_t)e->slot];
+        if (output_ndims) output_ndims[o] = t->ndim;
+        if (output_shapes && output_shapes[o]) {
+            for (int d = 0; d < t->ndim && d < 8; ++d) {
+                output_shapes[o][d] = t->shape ? t->shape[d] : 0;
+            }
+        }
+        if (output_nbytes) output_nbytes[o] = e->nbytes;
+    }
+
+    otplan_finish_output_copies(&plan, ctx->slots.data(), output_buffers);
+    crt_otplan_commit_states(ctx);
+    otplan_free_output_plan(&plan);
+    return 1;
+}
+
 int otplan_execute(void* handle, const void* const* input_buffers, void* const* output_buffers) {
     auto* ctx = (CudaOTPlanContext*)handle;
     if (!ctx) return 0;
@@ -2099,25 +2286,8 @@ int otplan_execute(void* handle, const void* const* input_buffers, void* const* 
         int s = ctx->input_slots[i];
         ctx->slots[(size_t)s].data = (ctx->inputs[i].nbytes > 0) ? (void*)input_buffers[i] : (void*)&ctx->dummy_word;
     }
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        if (ctx->slot_kinds[(size_t)s] != OTPLAN_STORAGE_CONSTANT_BLOB) {
-            ctx->slots[(size_t)s].data = (ctx->outputs[o].nbytes > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
-        }
-    }
-
     if (!crt_otplan_prepare_states(ctx, 1)) return 0;
-    int ok = crt_otplan_run_with_hooks(ctx);
-    if (!ok) return 0;
-    crt_otplan_commit_states(ctx);
-
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        if (ctx->slot_kinds[(size_t)s] == OTPLAN_STORAGE_CONSTANT_BLOB && ctx->outputs[o].nbytes > 0) {
-            memcpy(output_buffers[o], ctx->slots[(size_t)s].data, (size_t)ctx->outputs[o].nbytes);
-        }
-    }
-    return 1;
+    return crt_otplan_run_outputs_and_commit(ctx, output_buffers, 1, nullptr, nullptr, nullptr);
 }
 
 static int crt_run_decode_graph_step(
@@ -2175,7 +2345,7 @@ int otplan_execute_dynamic(
         input_ndims[0] == 2 && input_shapes[0] && input_shapes[0][1] == 1 && input_shapes[0][0] > 0 &&
         input_buffers[0] && (first_out_spec.nbytes == 0 || output_buffers[0]) &&
         ctx->kv_inplace_active && !ctx->decode_graph_disabled &&
-        ctx->slot_kinds[(size_t)ctx->output_slots[0]] != OTPLAN_STORAGE_CONSTANT_BLOB) {
+        crt_otplan_slot_is_direct_output(ctx, ctx->output_slots[0])) {
         int b_sz = input_shapes[0][0];
         int out_s = ctx->output_slots[0];
         if (crt_run_decode_graph_step(
@@ -2210,31 +2380,9 @@ int otplan_execute_dynamic(
         return 0;
     }
 
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        size_t nb = ctx->slots[(size_t)s].size * otplan_dt_itemsize(ctx->slots[(size_t)s].dtype);
-        if (output_ndims) output_ndims[o] = ctx->slots[(size_t)s].ndim;
-        if (output_shapes && output_shapes[o]) {
-            for (int d = 0; d < ctx->slots[(size_t)s].ndim; ++d) output_shapes[o][d] = ctx->slots[(size_t)s].shape[d];
-        }
-        if (output_nbytes) output_nbytes[o] = nb;
-        if (ctx->slot_kinds[(size_t)s] != OTPLAN_STORAGE_CONSTANT_BLOB) {
-            ctx->slots[(size_t)s].data = (nb > 0) ? output_buffers[o] : (void*)&ctx->dummy_word;
-        }
-    }
-
-    int ok = crt_otplan_run_with_hooks(ctx);
-    if (!ok) return 0;
-    crt_otplan_commit_states(ctx);
-
-    for (uint32_t o = 0; o < ctx->num_outputs; ++o) {
-        int s = ctx->output_slots[o];
-        size_t nb = ctx->slots[(size_t)s].size * otplan_dt_itemsize(ctx->slots[(size_t)s].dtype);
-        if (ctx->slot_kinds[(size_t)s] == OTPLAN_STORAGE_CONSTANT_BLOB && nb > 0) {
-            memcpy(output_buffers[o], ctx->slots[(size_t)s].data, nb);
-        }
-    }
-    return 1;
+    return crt_otplan_run_outputs_and_commit(
+        ctx, output_buffers, 0, output_ndims, output_shapes, output_nbytes
+    );
 }
 
 
@@ -2568,6 +2716,10 @@ static int crt_try_setup_decode_graph(
     }
     int in_s = ctx->input_slots[0];
     int out_s = ctx->output_slots[0];
+    if (!crt_otplan_slot_is_direct_output(ctx, out_s)) {
+        ctx->decode_graph_disabled = 1;
+        return 0;
+    }
     if (ctx->init_ndims[(size_t)in_s] != 2 || ctx->slots[(size_t)in_s].dtype != DTYPE_INT64) {
         ctx->decode_graph_disabled = 1;
         return 0;

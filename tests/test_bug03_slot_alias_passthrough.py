@@ -723,3 +723,169 @@ def _run_otplan_direct_ctypes_static_suite(tmp_path, device: str):
 
 def test_bug03b_cpu_otplan_direct_ctypes_static_passthrough_and_state(tmp_path):
     _run_otplan_direct_ctypes_static_suite(tmp_path, "cpu")
+
+
+# ---------------------------------------------------------------------------
+# BUG-03C: CUDA .otplan (host-sim & real CUDA; device state D2H + decode guard)
+# ---------------------------------------------------------------------------
+
+
+def _require_cuda_available():
+    import nn
+
+    if not nn.cuda_is_available():
+        pytest.skip("CUDA backend library not loaded/available")
+
+
+@pytest.mark.parametrize("outputs", [["x", "y"], ["y", "x"], ["x", "x"], ["y", "y"]])
+def test_bug03c_cuda_otplan_passthrough_and_duplicate_outputs_static_and_dynamic(tmp_path, outputs):
+    _require_cuda_available()
+    _run_otplan_passthrough_and_duplicate_suite(tmp_path, "cuda", outputs)
+
+
+def test_bug03c_cuda_otplan_zero_step_passthrough_and_constants_mmap_no_crash(tmp_path):
+    """Covers zero-step [x] and mmap PROT_READ constant outputs ['c','y'], ['y','c'], ['c','c'] (pre-fix SIGSEGV)."""
+    _require_cuda_available()
+    _run_otplan_zero_step_and_constants_suite(tmp_path, "cuda")
+
+
+def test_bug03c_cuda_otplan_old_and_new_state_outputs_and_inplace_device_state_d2h(tmp_path):
+    """Covers [past, present] / [present, past], growing KV_SEQ, AUTO_POS_IDS, AND in-place device-only state D2H."""
+    _require_cuda_available()
+    from nn import OTPlanSession
+
+    _run_otplan_state_outputs_suite(tmp_path, "cuda")
+
+    # Dedicated device-only in-place state proof (S1_REVIEW_R2.md#L34):
+    # With expose_state_outputs=False, `present` is hidden and in-place aliased to `sb.dev_ptr`,
+    # so `graph_plan_execute` updates ONLY `sb.dev_ptr` while host `sb.data_ptr()` remains stale (0.0).
+    # Exposing `past` as an external output MUST snapshot the valid device copy `sb.dev_ptr` via D2H!
+    p_dev = tmp_path / "bug03c_cuda_inplace_dev_only_state.otplan"
+    g_dev = Graph(
+        [
+            Constant([], ["zero"], value=np.zeros((1, 4), dtype=np.float32), dtype="float32"),
+            ADD(["past", "x"], ["present"], dtype="float32"),
+            ADD(["present", "zero"], ["y"], dtype="float32"),
+        ],
+        ["x", "past"],
+        ["past", "y", "present"],
+        use_c_vm=True,
+    )
+    g_dev.export_otplan(
+        p_dev,
+        Tensor(1, 4, dtype="float32", data=np.ones((1, 4), dtype=np.float32)),
+        Tensor(1, 4, dtype="float32", data=np.zeros((1, 4), dtype=np.float32)),
+        state_pairs={"past": {"next_output": "present", "kind": "state"}},
+        expose_state_outputs=False,
+    )
+    with OTPlanSession(p_dev, device="cuda") as sess:
+        assert sess.output_names == ["past", "y"]
+        # Warmup x=2: writes 2.0 into sb.dev_ptr in-place (host sb.data_ptr() stays 0.0)
+        past0, y0 = sess.run(np.full((1, 4), 2.0, dtype=np.float32))
+        np.testing.assert_array_equal(past0.data, 0.0)
+        np.testing.assert_array_equal(y0.data, 2.0)
+
+        # Round 1 (x=1): MUST read 2.0 from sb.dev_ptr (NOT stale host 0.0!), and produce y=3.0
+        one = np.ones((1, 4), dtype=np.float32)
+        past1, y1 = sess.run(one)
+        np.testing.assert_array_equal(past1.data, 2.0)
+        np.testing.assert_array_equal(y1.data, 3.0)
+
+        # Round 2 (x=1): MUST read 3.0 from sb.dev_ptr and produce y=4.0
+        past2, y2 = sess.run(one)
+        np.testing.assert_array_equal(past2.data, 3.0)
+        np.testing.assert_array_equal(y2.data, 4.0)
+
+
+def test_bug03c_cuda_otplan_decode_fast_path_guards_nondirect_output_slots(tmp_path):
+    """Single-input/single-output kv_inplace_active plans whose output is input/const/past MUST bypass decode fast path."""
+    _require_cuda_available()
+    from nn import FlashAttention, OTPlanSession
+    from nn.Operators import Gather
+
+    # Build a 1-input int64 token plan with kv_inplace_active=1 (hidden present_k/v) whose ONLY external output
+    # is either passthrough `input_ids`, constant `c_out`, or old state `past_k`!
+    rng = np.random.default_rng(20260304)
+    emb_w = rng.standard_normal((8, 4)).astype(np.float32)
+    c_out_val = np.array([1.25, -2.5, 3.75, -4.0], dtype=np.float32)
+
+    for ext_out_name in ("input_ids", "c_out", "past_k"):
+        p = tmp_path / f"bug03c_cuda_decode_guard_{ext_out_name}.otplan"
+        ops = [
+            Constant([], ["emb_w"], value=emb_w.copy(), dtype="float32"),
+            Constant([], ["c_out"], value=c_out_val.copy(), dtype="float32"),
+            Gather(["emb_w", "input_ids"], ["h"], axis=0),
+            FlashAttention(
+                ["h", "h", "h", "", "past_k", "past_v"],
+                ["y", "present_k", "present_v"],
+                q_num_heads=1,
+                kv_num_heads=1,
+                scale=0.5,
+                is_causal=1,
+            ),
+        ]
+        g = Graph(
+            ops,
+            ["input_ids", "past_k", "past_v"],
+            [ext_out_name, "present_k", "present_v"],
+            use_c_vm=True,
+        )
+        g.export_otplan(
+            p,
+            Tensor(1, 4, dtype="int64", data=np.zeros((1, 4), dtype=np.int64)),
+            Tensor(1, 1, 6, 4, dtype="float32", data=np.zeros((1, 1, 6, 4), dtype=np.float32)),
+            Tensor(1, 1, 6, 4, dtype="float32", data=np.zeros((1, 1, 6, 4), dtype=np.float32)),
+            state_pairs={
+                "past_k": {"next_output": "present_k", "kind": "kv_seq", "max_seq_len": 6},
+                "past_v": {"next_output": "present_v", "kind": "kv_seq", "max_seq_len": 6},
+            },
+            expose_state_outputs=False,
+        )
+        with OTPlanSession(p, device="cuda") as sess:
+            assert sess.num_inputs == 1 and sess.num_outputs == 1
+            assert sess.kv_inplace_active is True
+
+            # Prefill 2 tokens
+            tok_prefill = np.array([[1, 3]], dtype=np.int64)
+            out0 = sess.run(tok_prefill)
+            if ext_out_name == "input_ids":
+                np.testing.assert_array_equal(out0.data, tok_prefill)
+            elif ext_out_name == "c_out":
+                np.testing.assert_array_equal(out0.data, c_out_val)
+            else:
+                assert out0.data.shape == (1, 1, 0, 4)
+
+            # Decode 1 token (would hit L2137 decode fast path if unguarded!)
+            tok_dec = np.array([[5]], dtype=np.int64)
+            out1 = sess.run(tok_dec)
+            assert sess.cuda_graph_captured is False
+            if ext_out_name == "input_ids":
+                np.testing.assert_array_equal(out1.data, tok_dec)
+            elif ext_out_name == "c_out":
+                np.testing.assert_array_equal(out1.data, c_out_val)
+            else:
+                # past_k BEFORE decode step has 2 tokens matching emb_w[[1, 3]]
+                assert out1.data.shape == (1, 1, 2, 4)
+                np.testing.assert_allclose(out1.data[0, 0], emb_w[[1, 3]], atol=1e-5)
+
+            # Second decode step: past_k now has 3 tokens matching emb_w[[1, 3, 5]]!
+            tok_dec2 = np.array([[2]], dtype=np.int64)
+            out2 = sess.run(tok_dec2)
+            assert sess.cuda_graph_captured is False
+            if ext_out_name == "input_ids":
+                np.testing.assert_array_equal(out2.data, tok_dec2)
+            elif ext_out_name == "c_out":
+                np.testing.assert_array_equal(out2.data, c_out_val)
+            else:
+                assert out2.data.shape == (1, 1, 3, 4)
+                np.testing.assert_allclose(out2.data[0, 0], emb_w[[1, 3, 5]], atol=1e-5)
+
+
+def test_bug03c_cuda_otplan_failure_boundary_validation_vs_mid_exec(tmp_path):
+    _require_cuda_available()
+    _run_otplan_failure_boundary_suite(tmp_path, "cuda")
+
+
+def test_bug03c_cuda_otplan_direct_ctypes_static_passthrough_and_state(tmp_path):
+    _require_cuda_available()
+    _run_otplan_direct_ctypes_static_suite(tmp_path, "cuda")
