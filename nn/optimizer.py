@@ -567,6 +567,8 @@ def _eliminate_noop_pass(ops: list, input_name_set: set, output_name_set: set) -
         if is_noop and src_edge and dst_edge:
             if dst_edge not in output_name_set:
                 alias_map[dst_edge] = src_edge
+                # Consumers of dst_edge now read src_edge; keep fan-out counts accurate for later rewrites.
+                consumer_counts[src_edge] = consumer_counts.get(src_edge, 0) - 1 + consumer_counts.pop(dst_edge, 0)
                 if src_edge in edge_dtypes:
                     edge_dtypes[dst_edge] = edge_dtypes[src_edge]
                 changed = True

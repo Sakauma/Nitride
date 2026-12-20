@@ -6,7 +6,9 @@ import pytest
 
 from nn import Graph, Tensor
 from nn.ONNXImport import ONNXImport
+from nn.optimizer import optimize_ops_ir
 from nn.Operators import (
+    ABS,
     ADD,
     BatchNormalization,
     Cast,
@@ -17,6 +19,7 @@ from nn.Operators import (
     Identity,
     MUL,
     MatMul,
+    Neg,
     RELU,
     RandomUniform,
     Reshape,
@@ -217,3 +220,107 @@ def test_explicit_graph_optimize_and_onnx_import_optimize_flag():
     tx = Tensor(2, 3, 4, 4, dtype="float32", data=x_in)
     np.testing.assert_allclose(g1.forward(tx).data, ref_out, rtol=1e-5, atol=1e-5)
     np.testing.assert_allclose(g2.forward(tx).data, ref_out, rtol=1e-5, atol=1e-5)
+
+
+def _assert_edges_defined(opt_ops, inputs, outputs):
+    produced = set(inputs)
+    for op in opt_ops:
+        for edge in op.inputs:
+            if edge:
+                assert edge in produced, f"{op.__class__.__name__} reads undefined edge {edge!r}"
+        produced.update(o for o in op.outputs if o)
+    for name in outputs:
+        assert name in produced, f"graph output {name!r} is not produced"
+
+
+def _run_both(ops_factory, outputs, x):
+    g_raw = Graph(ops_factory(), ["x"], outputs, optimize_ir=False)
+    g_opt = Graph(ops_factory(), ["x"], outputs, optimize_ir=True)
+    raw = g_raw.forward(x)
+    opt = g_opt.forward(x)
+    raw = raw if isinstance(raw, (list, tuple)) else [raw]
+    opt = opt if isinstance(opt, (list, tuple)) else [opt]
+    assert len(raw) == len(opt) == len(outputs)
+    for r, o in zip(raw, opt):
+        np.testing.assert_array_equal(np.asarray(o.data), np.asarray(r.data))
+    return [np.asarray(o.data) for o in opt]
+
+
+@pytest.mark.parametrize("tail_cls", [ABS, Neg])
+@pytest.mark.parametrize("outputs", [["y", "z"], ["z", "y"]])
+def test_identity_chain_fanout_keeps_edges_and_output_order(tail_cls, outputs):
+    """BUG-05: Relu(x)->s; Identity(s)->a; Identity(a)->y; tail(a)->z must not dangle on 's'."""
+
+    def ops():
+        return [
+            RELU(["x"], ["s"], dtype="float32"),
+            Identity(["s"], ["a"], dtype="float32"),
+            Identity(["a"], ["y"], dtype="float32"),
+            tail_cls(["a"], ["z"], dtype="float32"),
+        ]
+
+    x_arr = np.array([-4.0, 2.0, -3.0, 7.0], dtype=np.float32)
+    relu = np.maximum(x_arr, 0.0)
+    expected = {"y": relu, "z": np.abs(relu) if tail_cls is ABS else -relu}
+
+    opt_ops = optimize_ops_ir(ops(), ["x"], outputs)
+    _assert_edges_defined(opt_ops, ["x"], outputs)
+    # Fan-out on 's': the output Identity must be kept, and the producer must not be renamed away from 's'.
+    assert [op.__class__.__name__ for op in opt_ops].count("Identity") == 1
+    relu_op = next(op for op in opt_ops if op.__class__.__name__ == "RELU")
+    assert relu_op.outputs == ["s"]
+
+    got = _run_both(ops, outputs, Tensor(4, dtype="float32", data=x_arr))
+    for name, arr in zip(outputs, got):
+        np.testing.assert_array_equal(arr, expected[name])
+
+
+def test_identity_two_level_chain_and_pre_consumer_fanout():
+    x_arr = np.array([-1.5, 0.5, 3.0], dtype=np.float32)
+    relu = np.maximum(x_arr, 0.0)
+
+    def chain_ops():
+        return [
+            RELU(["x"], ["s"], dtype="float32"),
+            Identity(["s"], ["a"], dtype="float32"),
+            Identity(["a"], ["b"], dtype="float32"),
+            Identity(["b"], ["y"], dtype="float32"),
+            Neg(["b"], ["z"], dtype="float32"),
+        ]
+
+    opt_chain = optimize_ops_ir(chain_ops(), ["x"], ["y", "z"])
+    _assert_edges_defined(opt_chain, ["x"], ["y", "z"])
+    y, z = _run_both(chain_ops, ["y", "z"], Tensor(3, dtype="float32", data=x_arr))
+    np.testing.assert_array_equal(y, relu)
+    np.testing.assert_array_equal(z, -relu)
+
+    def pre_ops():
+        return [
+            RELU(["x"], ["s"], dtype="float32"),
+            Neg(["s"], ["z"], dtype="float32"),
+            Identity(["s"], ["y"], dtype="float32"),
+        ]
+
+    opt_pre = optimize_ops_ir(pre_ops(), ["x"], ["y", "z"])
+    _assert_edges_defined(opt_pre, ["x"], ["y", "z"])
+    y, z = _run_both(pre_ops, ["y", "z"], Tensor(3, dtype="float32", data=x_arr))
+    np.testing.assert_array_equal(y, relu)
+    np.testing.assert_array_equal(z, -relu)
+
+
+def test_identity_single_consumer_chain_is_still_eliminated():
+    x_arr = np.array([-2.0, 1.0, 4.0], dtype=np.float32)
+
+    def ops():
+        return [
+            RELU(["x"], ["s"], dtype="float32"),
+            Identity(["s"], ["a"], dtype="float32"),
+            Identity(["a"], ["y"], dtype="float32"),
+        ]
+
+    opt_ops = optimize_ops_ir(ops(), ["x"], ["y"])
+    _assert_edges_defined(opt_ops, ["x"], ["y"])
+    assert [op.__class__.__name__ for op in opt_ops] == ["RELU"]
+    assert opt_ops[0].outputs == ["y"]
+    (y,) = _run_both(ops, ["y"], Tensor(3, dtype="float32", data=x_arr))
+    np.testing.assert_array_equal(y, np.maximum(x_arr, 0.0))
