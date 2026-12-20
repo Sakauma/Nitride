@@ -3,8 +3,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from onnx.reference.ops.op_attention import _compute_attention
-
 from conftest import _disable_c_backend
 from operator_test_context import *
 from nn.Operators import Attention
@@ -529,7 +527,21 @@ def test_cuda_backend_attention_plan_b_matches_c_and_analytical(tmp_path):
         nn.unload_cuda_backend()
 
 
+def _forbid_onnx_private_compute_attention(monkeypatch):
+    import onnx.reference.ops.op_attention as ref_att_mod
+
+    calls = {"count": 0}
+
+    def _fail(*args, **kwargs):
+        calls["count"] += 1
+        raise AssertionError("Private onnx.reference.ops.op_attention._compute_attention must not be called")
+
+    monkeypatch.setattr(ref_att_mod, "_compute_attention", _fail)
+    return calls
+
+
 def test_python_attention_fallback_3d_cache_and_qk_output_matches_reference(monkeypatch):
+    private_calls = _forbid_onnx_private_compute_attention(monkeypatch)
     _disable_c_backend(monkeypatch)
 
     q = np.linspace(-0.8, 0.9, 1 * 2 * 16, dtype=np.float32).reshape(1, 2, 16)
@@ -537,7 +549,7 @@ def test_python_attention_fallback_3d_cache_and_qk_output_matches_reference(monk
     v = np.linspace(-0.4, 0.6, 1 * 2 * 6, dtype=np.float32).reshape(1, 2, 6)
     past_key = np.linspace(-0.3, 0.2, 1 * 2 * 2 * 4, dtype=np.float32).reshape(1, 2, 2, 4)
     past_value = np.linspace(0.25, -0.15, 1 * 2 * 2 * 3, dtype=np.float32).reshape(1, 2, 2, 3)
-    expected = _compute_attention(
+    expected = _attention_plan_b_reference(
         q,
         k,
         v,
@@ -547,14 +559,17 @@ def test_python_attention_fallback_3d_cache_and_qk_output_matches_reference(monk
         kv_num_heads=2,
         qk_matmul_output_mode=3,
     )
-    actual = Attention(
+    op = Attention(
         ["q", "k", "v", "", "past_key", "past_value"],
         ["y", "present_key", "present_value", "qk"],
         q_num_heads=4,
         kv_num_heads=2,
         qk_matmul_output_mode=3,
         dtype="float32",
-    ).forward(
+    )
+    assert op._has_attention_ext_c_backend is False
+    assert op._has_attention_c_backend is False
+    actual = op.forward(
         _tensor(q, "float32"),
         _tensor(k, "float32"),
         _tensor(v, "float32"),
@@ -562,9 +577,344 @@ def test_python_attention_fallback_3d_cache_and_qk_output_matches_reference(monk
         _tensor(past_key, "float32"),
         _tensor(past_value, "float32"),
     )["tensor"]
+    assert private_calls["count"] == 0
     assert len(actual) == 4
+    assert tuple(actual[0].size) == (1, 2, 12)
+    assert tuple(actual[1].size) == (1, 2, 4, 4)
+    assert tuple(actual[2].size) == (1, 2, 4, 3)
+    assert tuple(actual[3].size) == (1, 4, 2, 4)
     for got, exp in zip(actual, expected):
         np.testing.assert_allclose(got.data, exp, rtol=2e-5, atol=2e-5)
+
+
+def test_python_attention_fallback_short_mask_windows_precision_and_plan_b(monkeypatch):
+    has_c = os.path.exists(nn.TENSOR_OPS_LIB_PATH)
+    private_calls = _forbid_onnx_private_compute_attention(monkeypatch)
+
+    def _run_py_and_optionally_c(make_op, inputs):
+        c_res = None
+        if has_c:
+            op_c = make_op()
+            spy_c = _attach_attention_spy(op_c, expect_cuda=False)
+            c_res = op_c.forward(*inputs)["tensor"]
+            assert spy_c.ext_calls == 1
+        with monkeypatch.context() as mp:
+            _disable_c_backend(mp)
+            op_py = make_op()
+            assert op_py._has_attention_ext_c_backend is False
+            assert op_py._has_attention_c_backend is False
+            py_res = op_py.forward(*inputs)["tensor"]
+        return py_res, c_res
+
+    q0 = np.zeros((1, 1, 2, 1), dtype=np.float32)
+    k0 = np.zeros((1, 1, 2, 1), dtype=np.float32)
+    v0 = np.array([[[[0.0], [1.0]]]], dtype=np.float32)
+    q1 = np.zeros((1, 1, 1, 1), dtype=np.float32)
+
+    # 1. Short mask tail -inf (S1_REVISION#L167): total_seq=2, mask=[True] -> key 1 masked -> 0.0 (not 0.5!)
+    short_bool = np.array([True], dtype=np.bool_)
+    py_sm, c_sm = _run_py_and_optionally_c(
+        lambda: Attention(["q", "k", "v", "m"], ["y"], is_causal=0, dtype="float32"),
+        [_tensor(q1, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32"), _tensor(short_bool, "bool")],
+    )
+    np.testing.assert_allclose(py_sm.data.reshape(-1), [0.0], rtol=1e-6, atol=1e-6)
+    if c_sm is not None:
+        np.testing.assert_allclose(py_sm.data, c_sm.data, rtol=1e-6, atol=1e-6)
+
+    short_float = np.array([0.0], dtype=np.float32)
+    py_smf, c_smf = _run_py_and_optionally_c(
+        lambda: Attention(["q", "k", "v", "m"], ["y"], is_causal=0, dtype="float32"),
+        [_tensor(q1, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32"), _tensor(short_float, "float32")],
+    )
+    np.testing.assert_allclose(py_smf.data.reshape(-1), [0.0], rtol=1e-6, atol=1e-6)
+    if c_smf is not None:
+        np.testing.assert_allclose(py_smf.data, c_smf.data, rtol=1e-6, atol=1e-6)
+
+    # 2. Independent left/right windows (S1_REVIEW_R2#L62):
+    #    non-causal, no past, 2Q/2K, Q=K=0, V=[0,1]:
+    #    (None, None) -> [0.5, 0.5], (-1, -1) -> [0.5, 0.5],
+    #    (0, None) -> [0.5, 1.0], (None, 0) -> [0.0, 0.5], (0, 0) -> [0.0, 1.0]
+    for lw, rw, expected_w in (
+        (None, None, [0.5, 0.5]),
+        (-1, -1, [0.5, 0.5]),
+        (0, None, [0.5, 1.0]),
+        (None, 0, [0.0, 0.5]),
+        (0, 0, [0.0, 1.0]),
+    ):
+        py_w, c_w = _run_py_and_optionally_c(
+            lambda lw=lw, rw=rw: Attention(
+                ["q", "k", "v"], ["y"], is_causal=0, left_window_size=lw, right_window_size=rw, dtype="float32"
+            ),
+            [_tensor(q0, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32")],
+        )
+        np.testing.assert_allclose(py_w.data.reshape(-1), expected_w, rtol=1e-6, atol=1e-6)
+        if c_w is not None:
+            np.testing.assert_allclose(py_w.data, c_w.data, rtol=1e-6, atol=1e-6)
+
+    # 3. Mode 2 pre-softmax rounding & FP16 softmax_precision (S1_REVIEW_R2#L63):
+    #    FP32 zero scores, bias=[2048, 2048.5], FP16 softmax, V=[0, 1]:
+    #    mode 2 preserves [2048, 2048.5], mode 3 -> [0.5, 0.5], Y -> 0.5.
+    bias_fp16 = np.array([[[[2048.0, 2048.5]]]], dtype=np.float32)
+    py_m2, c_m2 = _run_py_and_optionally_c(
+        lambda: Attention(
+            ["q", "k", "v", "m"],
+            ["y", "pk", "pv", "qk"],
+            is_causal=0,
+            softmax_precision=TensorProto.FLOAT16,
+            qk_matmul_output_mode=2,
+            dtype="float32",
+        ),
+        [_tensor(q1, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32"), _tensor(bias_fp16, "float32")],
+    )
+    py_m3, c_m3 = _run_py_and_optionally_c(
+        lambda: Attention(
+            ["q", "k", "v", "m"],
+            ["y", "pk", "pv", "qk"],
+            is_causal=0,
+            softmax_precision=TensorProto.FLOAT16,
+            qk_matmul_output_mode=3,
+            dtype="float32",
+        ),
+        [_tensor(q1, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32"), _tensor(bias_fp16, "float32")],
+    )
+    np.testing.assert_array_equal(py_m2[3].data.reshape(-1), np.array([2048.0, 2048.5], dtype=np.float32))
+    np.testing.assert_allclose(py_m3[3].data.reshape(-1), [0.5, 0.5], rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(py_m2[0].data.reshape(-1), [0.5], rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(py_m3[0].data.reshape(-1), [0.5], rtol=1e-6, atol=1e-6)
+    if c_m2 is not None and c_m3 is not None:
+        for g_py, g_c in zip(py_m2, c_m2):
+            np.testing.assert_allclose(g_py.data, g_c.data, rtol=1e-6, atol=1e-6)
+        for g_py, g_c in zip(py_m3, c_m3):
+            np.testing.assert_allclose(g_py.data, g_c.data, rtol=1e-6, atol=1e-6)
+
+    # 4. Prob cast to Q dtype before matmul with V (S1_REVIEW_R2#L63):
+    #    BF16 Q/K/V with FP32 softmax_precision and large V amplifies BF16 rounding of probs.
+    q_bf1 = _bf16_bits(np.zeros((1, 1, 1, 1), dtype=np.float32))
+    k_bf2 = _bf16_bits(np.zeros((1, 1, 2, 1), dtype=np.float32))
+    v_bf2 = _bf16_bits(np.array([[[[0.0], [1024.0]]]], dtype=np.float32))
+    bias_qcast = np.array([[[[0.0, -1.0]]]], dtype=np.float32)
+    py_qc, c_qc = _run_py_and_optionally_c(
+        lambda: Attention(
+            ["q", "k", "v", "m"],
+            ["y", "pk", "pv", "qk"],
+            is_causal=0,
+            softmax_precision=TensorProto.FLOAT,
+            qk_matmul_output_mode=3,
+            dtype="float32",
+        ),
+        [
+            _tensor(q_bf1, "bfloat16"),
+            _tensor(k_bf2, "bfloat16"),
+            _tensor(v_bf2, "bfloat16"),
+            _tensor(bias_qcast, "float32"),
+        ],
+    )
+    p1_f32 = float(np.float32(1.0 / (1.0 + math.exp(1.0))))
+    p1_bf16 = float(_bf16_to_float32(_bf16_bits(np.array([p1_f32], dtype=np.float32)))[0])
+    np.testing.assert_allclose(py_qc[3].data.reshape(-1)[1], p1_f32, rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(py_qc[0].data.reshape(-1)[0], p1_bf16 * 1024.0, rtol=1e-5, atol=1e-5)
+    assert abs(float(py_qc[0].data.item()) - p1_f32 * 1024.0) > 0.5
+    if c_qc is not None:
+        np.testing.assert_allclose(py_qc[0].data, c_qc[0].data, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(py_qc[3].data, c_qc[3].data, rtol=1e-5, atol=1e-5)
+
+    # 5. Plan B alignment, finite negative bias [-1e4, -1e4], and all-masked zero without NaN
+    q_nz = np.array([[[[1.0]]]], dtype=np.float32)
+    k_nz = np.array([[[[0.0], [6.0]]]], dtype=np.float32)
+    bias_0_m3 = np.array([[[[0.0, -3.0]]]], dtype=np.float32)
+    expected_capped = 3.0 * math.tanh(2.0)
+    expected_nz_y = 1.0 / (1.0 + math.exp(-(expected_capped - 3.0)))
+    for mode in (0, 1, 2, 3):
+        py_pb, c_pb = _run_py_and_optionally_c(
+            lambda m=mode: Attention(
+                ["q", "k", "v", "m"],
+                ["y", "pk", "pv", "qk"],
+                scale=1.0,
+                is_causal=0,
+                softcap=3.0,
+                qk_matmul_output_mode=m,
+                dtype="float32",
+            ),
+            [_tensor(q_nz, "float32"), _tensor(k_nz, "float32"), _tensor(v0, "float32"), _tensor(bias_0_m3, "float32")],
+        )
+        np.testing.assert_allclose(py_pb[0].data.reshape(-1), [expected_nz_y], rtol=1e-5, atol=1e-5)
+        if c_pb is not None:
+            for g_py, g_c in zip(py_pb, c_pb):
+                np.testing.assert_allclose(g_py.data, g_c.data, rtol=2e-5, atol=2e-5)
+
+    mask_false = np.array([[[[False, False]]]], dtype=np.bool_)
+    py_am, c_am = _run_py_and_optionally_c(
+        lambda: Attention(
+            ["q", "k", "v", "m"], ["y", "pk", "pv", "qk"], is_causal=0, softcap=3.0, qk_matmul_output_mode=3, dtype="float32"
+        ),
+        [_tensor(q1, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32"), _tensor(mask_false, "bool")],
+    )
+    assert np.all(py_am[0].data == 0.0) and not np.any(np.isnan(py_am[0].data))
+    assert np.all(py_am[3].data == 0.0) and not np.any(np.isnan(py_am[3].data))
+    if c_am is not None:
+        np.testing.assert_array_equal(py_am[0].data, c_am[0].data)
+        np.testing.assert_array_equal(py_am[3].data, c_am[3].data)
+
+    # All-masked nonpad=[0] -> Y=0 & mode3=0 without NaN
+    nonpad_zero = np.array([0], dtype=np.int64)
+    py_np0, c_np0 = _run_py_and_optionally_c(
+        lambda: Attention(
+            ["q", "k", "v", "", "", "", "np"],
+            ["y", "pk", "pv", "qk"],
+            is_causal=1,
+            qk_matmul_output_mode=3,
+            dtype="float32",
+        ),
+        [_tensor(q0, "float32"), _tensor(k0, "float32"), _tensor(v0, "float32"), None, None, None, _tensor(nonpad_zero, "int64")],
+    )
+    assert np.all(py_np0[0].data == 0.0) and not np.any(np.isnan(py_np0[0].data))
+    assert np.all(py_np0[3].data == 0.0) and not np.any(np.isnan(py_np0[3].data))
+    if c_np0 is not None:
+        np.testing.assert_array_equal(py_np0[0].data, c_np0[0].data)
+        np.testing.assert_array_equal(py_np0[3].data, c_np0[3].data)
+
+    assert private_calls["count"] == 0
+
+
+def test_python_attention_fallback_matches_c_on_3d_cache_windows_nonpad_and_bf16(monkeypatch):
+    has_c = os.path.exists(nn.TENSOR_OPS_LIB_PATH)
+    private_calls = _forbid_onnx_private_compute_attention(monkeypatch)
+    rng = np.random.default_rng(20261210)
+
+    # 1. Step 4 3D + KV cache + GQA + short mask + causal + softcap + sliding window across modes 0/1/2/3
+    q3 = rng.standard_normal((2, 5, 32), dtype=np.float32)
+    k3 = rng.standard_normal((2, 4, 16), dtype=np.float32)
+    v3 = rng.standard_normal((2, 4, 12), dtype=np.float32)
+    pk = rng.standard_normal((2, 2, 3, 8), dtype=np.float32)
+    pv = rng.standard_normal((2, 2, 3, 6), dtype=np.float32)
+    short_mask = rng.uniform(-1.0, 0.5, size=(5, 5)).astype(np.float32)
+
+    for qk_mode in (0, 1, 2, 3):
+        ref_outs = _attention_plan_b_reference(
+            q3,
+            k3,
+            v3,
+            attn_mask=short_mask,
+            past_key=pk,
+            past_value=pv,
+            q_num_heads=4,
+            kv_num_heads=2,
+            is_causal=True,
+            softcap=3.5,
+            qk_matmul_output_mode=qk_mode,
+            left_window_size=3,
+            right_window_size=0,
+            softmax_precision=TensorProto.FLOAT,
+        )
+        inputs3 = [
+            _tensor(q3, "float32"),
+            _tensor(k3, "float32"),
+            _tensor(v3, "float32"),
+            _tensor(short_mask, "float32"),
+            _tensor(pk, "float32"),
+            _tensor(pv, "float32"),
+        ]
+        make_op3 = lambda m=qk_mode: Attention(
+            ["q", "k", "v", "mask", "pk", "pv"],
+            ["y", "pres_k", "pres_v", "qk"],
+            q_num_heads=4,
+            kv_num_heads=2,
+            is_causal=1,
+            softcap=3.5,
+            qk_matmul_output_mode=m,
+            left_window_size=3,
+            right_window_size=0,
+            softmax_precision=TensorProto.FLOAT,
+            dtype="float32",
+            version="25",
+        )
+        c_outs = make_op3().forward(*inputs3)["tensor"] if has_c else None
+        with monkeypatch.context() as mp:
+            _disable_c_backend(mp)
+            py_outs = make_op3().forward(*inputs3)["tensor"]
+        for g_py, r_arr in zip(py_outs, ref_outs):
+            np.testing.assert_allclose(g_py.data, r_arr, rtol=2e-5, atol=2e-5)
+        if c_outs is not None:
+            for g_py, g_c in zip(py_outs, c_outs):
+                np.testing.assert_allclose(g_py.data, g_c.data, rtol=2e-5, atol=2e-5)
+
+    # 2. Step 4 4D + GQA + nonpad_kv_seqlen + causal + window + mode 3
+    q4 = rng.standard_normal((2, 4, 3, 8), dtype=np.float32)
+    k4 = rng.standard_normal((2, 2, 6, 8), dtype=np.float32)
+    v4 = rng.standard_normal((2, 2, 6, 8), dtype=np.float32)
+    nonpad = np.array([5, 2], dtype=np.int64)
+    ref_np = _attention_plan_b_reference(
+        q4,
+        k4,
+        v4,
+        nonpad_kv_seqlen=nonpad,
+        is_causal=True,
+        left_window_size=2,
+        right_window_size=0,
+        qk_matmul_output_mode=3,
+    )
+    inputs_np = [
+        _tensor(q4, "float32"),
+        _tensor(k4, "float32"),
+        _tensor(v4, "float32"),
+        None,
+        None,
+        None,
+        _tensor(nonpad, "int64"),
+    ]
+    make_op_np = lambda: Attention(
+        ["q", "k", "v", "", "", "", "nonpad"],
+        ["y", "pk_o", "pv_o", "qk_o"],
+        is_causal=1,
+        left_window_size=2,
+        right_window_size=0,
+        qk_matmul_output_mode=3,
+        dtype="float32",
+        version="25",
+    )
+    c_np = make_op_np().forward(*inputs_np)["tensor"] if has_c else None
+    with monkeypatch.context() as mp:
+        _disable_c_backend(mp)
+        py_np = make_op_np().forward(*inputs_np)["tensor"]
+    for g_py, r_arr in zip(py_np, ref_np):
+        np.testing.assert_allclose(g_py.data, r_arr, rtol=2e-5, atol=2e-5)
+    if c_np is not None:
+        for g_py, g_c in zip(py_np, c_np):
+            np.testing.assert_allclose(g_py.data, g_c.data, rtol=2e-5, atol=2e-5)
+
+    # 3. BF16 parity (uint16 bit storage preserved on Python fallback)
+    q_bf = _bf16_bits(np.linspace(-1.0, 1.0, 1 * 4 * 3 * 4, dtype=np.float32).reshape(1, 4, 3, 4))
+    k_bf = _bf16_bits(np.linspace(0.8, -0.9, 1 * 2 * 5 * 4, dtype=np.float32).reshape(1, 2, 5, 4))
+    v_bf = _bf16_bits(np.linspace(-0.6, 0.7, 1 * 2 * 5 * 3, dtype=np.float32).reshape(1, 2, 5, 3))
+    bf_inputs = [_tensor(q_bf, "bfloat16"), _tensor(k_bf, "bfloat16"), _tensor(v_bf, "bfloat16")]
+    make_op_bf = lambda: Attention(["q", "k", "v"], ["y"], dtype="bfloat16", is_causal=1, softcap=3.0)
+    c_bf = make_op_bf().forward(*bf_inputs)["tensor"] if has_c else None
+    with monkeypatch.context() as mp:
+        _disable_c_backend(mp)
+        py_bf = make_op_bf().forward(*bf_inputs)["tensor"]
+    assert py_bf.data.dtype == np.uint16
+    if c_bf is not None:
+        np.testing.assert_allclose(_bf16_to_float32(py_bf.data), _bf16_to_float32(c_bf.data), rtol=2e-2, atol=2e-2)
+
+    # 4. Preserve _resolve_shapes validation on Python fallback
+    with monkeypatch.context() as mp:
+        _disable_c_backend(mp)
+        with pytest.raises(ValueError, match="must not be specified for 4D"):
+            Attention(["q", "k", "v"], ["y"], q_num_heads=4, kv_num_heads=2, version="25").forward(
+                _tensor(q4, "float32"), _tensor(k4, "float32"), _tensor(v4, "float32")
+            )
+        with pytest.raises(ValueError, match="nonpad_kv_seqlen cannot be combined with past cache"):
+            Attention(["q", "k", "v", "", "pk", "pv", "np"], ["y"], version="25").forward(
+                _tensor(q4, "float32"),
+                _tensor(k4, "float32"),
+                _tensor(v4, "float32"),
+                None,
+                _tensor(pk[:2, :, :2, :], "float32"),
+                _tensor(pv[:2, :, :2, :8] if pv.shape[3] >= 8 else np.zeros((2, 2, 2, 8), dtype=np.float32), "float32"),
+                _tensor(nonpad, "int64"),
+            )
+
+    assert private_calls["count"] == 0
 
 
 def test_onnx_import_attention_preserves_attributes(tmp_path):

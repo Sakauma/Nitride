@@ -250,6 +250,227 @@ class Attention(Ops):
         )
         return Tensor(*layout["output_shape"], dtype=self.dtype, data=out_data)
 
+    @staticmethod
+    def _round_to_logical_dtype(values_f64, logical_dtype):
+        if logical_dtype is None or logical_dtype == "float64":
+            return values_f64
+        if logical_dtype == "float32":
+            return values_f64.astype(np.float32).astype(np.float64)
+        if logical_dtype == "float16":
+            return values_f64.astype(np.float32).astype(np.float16).astype(np.float64)
+        if logical_dtype == "bfloat16":
+            return _bfloat16_bits_to_float32(_float32_to_bfloat16_bits(values_f64.astype(np.float32))).astype(np.float64)
+        if logical_dtype in {"float8_e4m3", "float8_e5m2", "float8_e4m3fnuz", "float8_e5m2fnuz"}:
+            if logical_dtype in nn._LOGICAL_TO_ML_DTYPE:
+                bits = nn.normalize_onnx_array_to_storage(values_f64.astype(np.float32), logical_dtype)
+                return nn.storage_to_onnx_array(bits, logical_dtype).astype(np.float64)
+        return values_f64
+
+    @staticmethod
+    def _expand_attn_mask(attn_mask, target_shape):
+        """Exact NumPy equivalent of tensor_ops/internal/attention_ext.h#L37-71."""
+        b, qh, qs, ts = target_shape
+        if attn_mask is None:
+            return np.zeros(target_shape, dtype=np.float64)
+        raw = np.asarray(attn_mask.data)
+        if raw.ndim <= 0 or raw.ndim > 4:
+            return np.zeros(target_shape, dtype=np.float64)
+        if any(dim <= 0 for dim in raw.shape):
+            return np.full(target_shape, -np.inf, dtype=np.float64)
+        if attn_mask.dtype == "bool" or raw.dtype == np.bool_:
+            vals = np.where(raw.astype(bool), 0.0, -np.inf).astype(np.float64)
+        else:
+            vals = _tensor_data_as_numeric(attn_mask).astype(np.float64)
+        arr = vals.reshape((1,) * (4 - raw.ndim) + raw.shape)
+
+        last_sz = arr.shape[3]
+        if last_sz < ts:
+            padded = np.full(arr.shape[:3] + (ts,), -np.inf, dtype=np.float64)
+            padded[..., :last_sz] = arr
+            arr = padded
+        elif last_sz == 1:
+            arr = np.broadcast_to(arr, arr.shape[:3] + (ts,)).copy()
+        else:
+            arr = arr[..., :ts]
+
+        for ax, tgt in ((0, b), (1, qh), (2, qs)):
+            sz = arr.shape[ax]
+            if sz == 1:
+                shp = list(arr.shape)
+                shp[ax] = tgt
+                arr = np.broadcast_to(arr, tuple(shp)).copy()
+            elif sz >= tgt:
+                sl = [slice(None)] * 4
+                sl[ax] = slice(0, tgt)
+                arr = arr[tuple(sl)]
+            else:
+                shp = list(arr.shape)
+                shp[ax] = tgt
+                padded = np.full(tuple(shp), -np.inf, dtype=np.float64)
+                sl = [slice(None)] * 4
+                sl[ax] = slice(0, sz)
+                padded[tuple(sl)] = arr
+                arr = padded
+        return arr
+
+    def _forward_python(self, q, k, v, attn_mask, past_key, past_value, nonpad_kv_seqlen, layout):
+        b = layout["batch_size"]
+        qh = layout["q_num_heads"]
+        kvh = layout["kv_num_heads"]
+        qs = layout["q_sequence_length"]
+        ks = layout["kv_sequence_length"]
+        ts = layout["total_sequence_length"]
+        hd = layout["head_size"]
+        vhd = layout["v_head_size"]
+        input_rank = layout["input_rank"]
+        past_seq = ts - ks
+        needs_aux = self._needs_aux_outputs()
+
+        q_num = _tensor_data_as_numeric(q).astype(np.float64)
+        k_num = _tensor_data_as_numeric(k).astype(np.float64)
+        v_num = _tensor_data_as_numeric(v).astype(np.float64)
+        if input_rank == 3:
+            q4 = q_num.reshape(b, qs, qh, hd).transpose(0, 2, 1, 3)
+            k4 = k_num.reshape(b, ks, kvh, hd).transpose(0, 2, 1, 3)
+            v4 = v_num.reshape(b, ks, kvh, vhd).transpose(0, 2, 1, 3)
+        else:
+            q4 = q_num
+            k4 = k_num
+            v4 = v_num
+
+        if past_key is not None and past_value is not None:
+            pk4 = _tensor_data_as_numeric(past_key).astype(np.float64)
+            pv4 = _tensor_data_as_numeric(past_value).astype(np.float64)
+            pres_k_num = np.concatenate([pk4, k4], axis=2)
+            pres_v_num = np.concatenate([pv4, v4], axis=2)
+        else:
+            pres_k_num = k4.copy()
+            pres_v_num = v4.copy()
+
+        # Preserve exact storage bits for present_key/present_value when dtypes match
+        if needs_aux:
+            if input_rank == 3:
+                k_raw4 = np.asarray(k.data).reshape(b, ks, kvh, hd).transpose(0, 2, 1, 3)
+                v_raw4 = np.asarray(v.data).reshape(b, ks, kvh, vhd).transpose(0, 2, 1, 3)
+            else:
+                k_raw4 = np.asarray(k.data)
+                v_raw4 = np.asarray(v.data)
+            if past_key is not None and past_key.dtype == k.dtype:
+                pres_k_data = np.ascontiguousarray(np.concatenate([np.asarray(past_key.data), k_raw4], axis=2))
+            elif past_key is None:
+                pres_k_data = np.ascontiguousarray(k_raw4.copy())
+            else:
+                pres_k_data = _cast_numeric_to_dtype(pres_k_num, k.dtype)
+            if past_value is not None and past_value.dtype == v.dtype:
+                pres_v_data = np.ascontiguousarray(np.concatenate([np.asarray(past_value.data), v_raw4], axis=2))
+            elif past_value is None:
+                pres_v_data = np.ascontiguousarray(v_raw4.copy())
+            else:
+                pres_v_data = _cast_numeric_to_dtype(pres_v_num, v.dtype)
+
+        if b <= 0 or qs <= 0 or hd <= 0 or vhd <= 0 or ts <= 0:
+            y_empty = np.zeros(layout["output_shape"], dtype=np.float64)
+            y_tensor = Tensor(*layout["output_shape"], dtype=self.dtype, data=_cast_numeric_to_dtype(y_empty, self.dtype))
+            if not needs_aux:
+                return y_tensor
+            qk_empty = np.zeros(layout["qk_shape"], dtype=np.float64)
+            return [
+                y_tensor,
+                Tensor(*layout["present_key_shape"], dtype=k.dtype, data=pres_k_data),
+                Tensor(*layout["present_value_shape"], dtype=v.dtype, data=pres_v_data),
+                Tensor(*layout["qk_shape"], dtype=self.dtype, data=_cast_numeric_to_dtype(qk_empty, self.dtype)),
+            ]
+
+        head_repeat = qh // kvh
+        k_exp = np.repeat(pres_k_num, head_repeat, axis=1)
+        v_exp = np.repeat(pres_v_num, head_repeat, axis=1)
+
+        score_scale = (1.0 / np.sqrt(float(hd))) if self.scale is None else float(self.scale)
+        raw_s = np.matmul(q4, np.swapaxes(k_exp, -2, -1)) * score_scale
+        cap = 0.0 if (self.softcap is None or float(self.softcap) <= 0.0) else float(self.softcap)
+        capped_s = np.tanh(raw_s / cap) * cap if cap > 0.0 else raw_s
+
+        bias = self._expand_attn_mask(attn_mask, (b, qh, qs, ts))
+        if nonpad_kv_seqlen is not None:
+            nonpad = np.asarray(nonpad_kv_seqlen.data, dtype=np.int64).reshape(b)
+            offset = (nonpad - np.int64(qs)) if past_seq == 0 else np.full((b,), past_seq, dtype=np.int64)
+        else:
+            nonpad = None
+            offset = np.full((b,), past_seq, dtype=np.int64)
+
+        q_pos = np.arange(qs, dtype=np.int64)[None, :, None] + offset[:, None, None]
+        k_pos = np.arange(ts, dtype=np.int64)[None, None, :]
+        hard = np.zeros((b, qs, ts), dtype=bool)
+        if self.is_causal:
+            hard |= k_pos > q_pos
+        lw = -1 if self.left_window_size is None else int(self.left_window_size)
+        rw = -1 if self.right_window_size is None else int(self.right_window_size)
+        diff = q_pos - k_pos
+        if lw >= 0:
+            hard |= diff > lw
+        if rw >= 0:
+            hard |= (-diff) > rw
+        if nonpad is not None:
+            hard |= k_pos >= nonpad[:, None, None]
+        bias = bias + np.where(hard[:, None, :, :], -np.inf, 0.0)
+
+        with_bias = capped_s + bias
+        all_bias_neginf = np.all(np.isneginf(bias), axis=-1, keepdims=True)
+        sm_dtype = None if self.softmax_precision is None else nn.onnx_dtype_mapping.get(int(self.softmax_precision))
+        sm_in = self._round_to_logical_dtype(with_bias, sm_dtype)
+        has_nan = np.any(np.isnan(sm_in), axis=-1, keepdims=True)
+        sm_no_nan = np.where(np.isnan(sm_in), -np.inf, sm_in)
+        max_score = np.max(sm_no_nan, axis=-1, keepdims=True)
+        all_masked = all_bias_neginf | ((~has_nan) & np.isneginf(max_score))
+
+        safe_max = np.where(all_masked | has_nan, 0.0, max_score)
+        is_neginf = np.isneginf(sm_in)
+        safe_in = np.where(is_neginf | all_masked | has_nan, safe_max, sm_in)
+        w = np.where(is_neginf | all_masked, 0.0, np.exp(safe_in - safe_max))
+        denom = np.sum(w, axis=-1, keepdims=True)
+        inv_denom = np.where(denom > 0.0, 1.0 / np.where(denom > 0.0, denom, 1.0), 0.0)
+        probs = self._round_to_logical_dtype(w * inv_denom, sm_dtype)
+        probs = np.where(has_nan, np.nan, probs)
+        probs = np.where(all_masked, 0.0, probs)
+
+        pw = self._round_to_logical_dtype(probs, q.dtype)
+        if np.all(np.isfinite(v_exp)):
+            y4 = np.matmul(pw, v_exp)
+        else:
+            # Match C/CUDA `if (w == 0.0) continue;` so masked V non-finites never pollute Y
+            y4 = np.zeros((b, qh, qs, vhd), dtype=np.float64)
+            for bi in range(b):
+                for hi in range(qh):
+                    for qi in range(qs):
+                        if all_masked[bi, hi, qi, 0]:
+                            continue
+                        if has_nan[bi, hi, qi, 0]:
+                            y4[bi, hi, qi, :] = np.nan
+                            continue
+                        nz = pw[bi, hi, qi, :] != 0.0
+                        if np.any(nz):
+                            y4[bi, hi, qi, :] = np.matmul(pw[bi, hi, qi, nz], v_exp[bi, hi, nz, :])
+        y4 = np.where(has_nan, np.nan, y4)
+        y4 = np.where(all_masked, 0.0, y4)
+
+        y_out = y4.transpose(0, 2, 1, 3).reshape(b, qs, qh * vhd) if input_rank == 3 else y4
+        y_tensor = Tensor(*layout["output_shape"], dtype=self.dtype, data=_cast_numeric_to_dtype(y_out, self.dtype))
+        if not needs_aux:
+            return y_tensor
+
+        if self.qk_matmul_output_mode == 3:
+            qk_out = probs
+        elif self.qk_matmul_output_mode == 2:
+            qk_out = with_bias
+        else:
+            qk_out = capped_s
+        return [
+            y_tensor,
+            Tensor(*layout["present_key_shape"], dtype=k.dtype, data=pres_k_data),
+            Tensor(*layout["present_value_shape"], dtype=v.dtype, data=pres_v_data),
+            Tensor(*layout["qk_shape"], dtype=self.dtype, data=_cast_numeric_to_dtype(qk_out, self.dtype)),
+        ]
+
     def forward(self, q, k, v, attn_mask=None, past_key=None, past_value=None, nonpad_kv_seqlen=None):
         layout = self._resolve_shapes(
             q.size,
@@ -289,35 +510,8 @@ class Attention(Ops):
             out_tensor = self._forward_c(q, k, v, attn_mask, layout)
             return {"tensor": out_tensor, "parameters": None, "graph": None}
 
-        from onnx.reference.ops.op_attention import _compute_attention
-
-        y, present_key, present_value, qk_output = _compute_attention(
-            _tensor_data_as_numeric(q),
-            _tensor_data_as_numeric(k),
-            _tensor_data_as_numeric(v),
-            attn_mask=None if attn_mask is None else _tensor_data_as_numeric(attn_mask),
-            past_key=None if past_key is None else _tensor_data_as_numeric(past_key),
-            past_value=None if past_value is None else _tensor_data_as_numeric(past_value),
-            nonpad_kv_seqlen=None if nonpad_kv_seqlen is None else np.asarray(nonpad_kv_seqlen.data, dtype=np.int64),
-            scale=self.scale,
-            is_causal=bool(self.is_causal),
-            q_num_heads=self.q_num_heads,
-            kv_num_heads=self.kv_num_heads,
-            softmax_precision=self.softmax_precision,
-            softcap=self.softcap,
-            qk_matmul_output_mode=self.qk_matmul_output_mode,
-            left_window_size=self.left_window_size,
-            right_window_size=self.right_window_size,
-            _validate_attention25=(int(self.version) >= 25 if str(self.version).isdigit() else False),
-        )
-        y_tensor = Tensor(*y.shape, dtype=self.dtype, data=_cast_numeric_to_dtype(y, self.dtype))
-        if not self._needs_aux_outputs():
-            return {"tensor": y_tensor, "parameters": None, "graph": None}
-
-        key_tensor = Tensor(*present_key.shape, dtype=k.dtype, data=_cast_numeric_to_dtype(present_key, k.dtype))
-        value_tensor = Tensor(*present_value.shape, dtype=v.dtype, data=_cast_numeric_to_dtype(present_value, v.dtype))
-        qk_tensor = Tensor(*qk_output.shape, dtype=self.dtype, data=_cast_numeric_to_dtype(qk_output, self.dtype))
-        return {"tensor": [y_tensor, key_tensor, value_tensor, qk_tensor], "parameters": None, "graph": None}
+        res = self._forward_python(q, k, v, attn_mask, past_key, past_value, nonpad_kv_seqlen, layout)
+        return {"tensor": res, "parameters": None, "graph": None}
 
     def forward_(self, q, k, v, attn_mask=None, past_key=None, past_value=None, nonpad_kv_seqlen=None):
         layout = self._resolve_shapes(

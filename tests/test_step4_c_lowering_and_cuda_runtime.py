@@ -219,6 +219,11 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
         monkeypatch.setattr(
             ref_att_mod,
             "_compute_attention",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Private ONNX fallback invoked")),
+        )
+        monkeypatch.setattr(
+            Attention,
+            "_forward_python",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Python fallback invoked")),
         )
         op = Attention(
@@ -271,6 +276,11 @@ def test_pure_c_attention_covers_3d_kv_cache_sliding_window_nonpad_and_aux_modes
     monkeypatch.setattr(
         ref_att_mod,
         "_compute_attention",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Private ONNX fallback invoked")),
+    )
+    monkeypatch.setattr(
+        Attention,
+        "_forward_python",
         lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Python fallback invoked")),
     )
     op_np = Attention(
