@@ -45,6 +45,17 @@ def _clean_compiler_env() -> dict:
 
 @pytest.fixture(scope="module", autouse=True)
 def _phase17_isolated_cuda_sim(tmp_path_factory):
+    prev_env = os.environ.get("TENSOR_OPS_CUDA_LIB")
+    if os.environ.get("PHASE17_USE_EXISTING_CUDA_LIB") == "1" and prev_env and Path(prev_env).exists():
+        so_path = Path(prev_env)
+        nn.load_cuda_backend(str(so_path), force_reload=True)
+        try:
+            yield so_path
+        finally:
+            nn.set_default_device("cpu")
+            nn.unload_cuda_backend()
+        return
+
     so_dir = tmp_path_factory.mktemp("p17_cuda_sim")
     so_path = so_dir / "tensor_ops_cuda_p17.so"
     script = REPO_ROOT / "tools/commands/build_cuda_runtime.sh"
@@ -56,7 +67,6 @@ def _phase17_isolated_cuda_sim(tmp_path_factory):
         capture_output=True,
         text=True,
     )
-    prev_env = os.environ.get("TENSOR_OPS_CUDA_LIB")
     os.environ["TENSOR_OPS_CUDA_LIB"] = str(so_path)
     nn.load_cuda_backend(str(so_path), force_reload=True)
     try:
@@ -769,3 +779,361 @@ def test_single_orinflow_serve_asan_hotswap_chatllm_qwenvl_dinov3_sam2(tmp_path:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5.0)
+
+
+
+# ---------------------------------------------------------------------------
+# BUG-04C: CUDA shared weights, single-layer locking, three-way lifecycle,
+# cache/pool protection, and decode-graph invalidation & rebuild.
+# ---------------------------------------------------------------------------
+
+
+def _bind_cuda_cache_api(so_path: Path):
+    raw = ctypes.CDLL(str(so_path))
+    raw.cuda_backend_cached_weight_count.argtypes = []
+    raw.cuda_backend_cached_weight_count.restype = ctypes.c_size_t
+    raw.cuda_clear_static_cache.argtypes = []
+    raw.cuda_clear_static_cache.restype = None
+    raw.cuda_backend_reset_pool.argtypes = []
+    raw.cuda_backend_reset_pool.restype = None
+    raw.cuda_pin_static_tensor.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    raw.cuda_pin_static_tensor.restype = ctypes.c_int
+    raw.cuda_unpin_static_tensor.argtypes = [ctypes.c_void_p]
+    raw.cuda_unpin_static_tensor.restype = None
+    raw.cuda_backend_set_uma_zero_copy.argtypes = [ctypes.c_int]
+    raw.cuda_backend_set_uma_zero_copy.restype = None
+    raw.cuda_backend_get_uma_zero_copy.argtypes = []
+    raw.cuda_backend_get_uma_zero_copy.restype = ctypes.c_int
+    raw.cuda_backend_uma_zero_copy_hits.argtypes = []
+    raw.cuda_backend_uma_zero_copy_hits.restype = ctypes.c_size_t
+    return raw
+
+
+class _DeadlockAlarm:
+    """Deadlock guard (S1_FINAL_PATCH.md#L52): fails loudly if any lock reenters."""
+
+    def __init__(self, seconds: int = 60):
+        self._seconds = seconds
+        self._prev = None
+
+    def __enter__(self):
+        import signal
+
+        def _handler(_signum, _frame):
+            raise TimeoutError(f"BUG-04C deadlock guard triggered after {self._seconds}s")
+
+        self._prev = signal.signal(signal.SIGALRM, _handler)
+        signal.alarm(self._seconds)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        import signal
+
+        signal.alarm(0)
+        if self._prev is not None:
+            signal.signal(signal.SIGALRM, self._prev)
+        return False
+
+
+def _make_bug04c_llama_plan(tmp_path: Path, name: str = "llama_4c.otplan") -> Path:
+    hf_dir = tmp_path / f"hf_{name}"
+    _build_synthetic_llama_dir(hf_dir, H=64, I=128, V=128, L=2, seed=2043)
+    plan_path = tmp_path / name
+    convert_hf_safetensors_to_otplan(
+        hf_dir,
+        plan_path,
+        bits=4,
+        quant_format="q4_k",
+        max_seq_len=32,
+        stateful_kv=True,
+        kv_dtype="float16",
+    )
+    return plan_path
+
+
+def test_bug04c_cuda_clone_lifetime_parent_first_multi_child_and_nested(
+    tmp_path: Path, _phase17_isolated_cuda_sim: Path
+):
+    """Verify parent-first close, child-first close, multi-child KV isolation, and nested p->c1->c2
+    on BOTH mmap file load and in-memory buffer load, with exact cached-weight refcounting.
+    """
+    raw = _bind_cuda_cache_api(_phase17_isolated_cuda_sim)
+    raw.cuda_backend_reset_pool()
+    assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+    plan_path = _make_bug04c_llama_plan(tmp_path, "llama_4c_life.otplan")
+    plan_bytes = plan_path.read_bytes()
+    prefill_a = np.array([[2, 5, 9]], dtype=np.int64)
+    decode_a = np.array([[11]], dtype=np.int64)
+    prefill_b = np.array([[3, 7]], dtype=np.int64)
+    decode_b = np.array([[13]], dtype=np.int64)
+
+    with _DeadlockAlarm(60):
+        # Reference outputs from standalone session
+        with OTPlanSession(plan_path, device="cuda") as ref_s:
+            ref_pre_a = ref_s.run_dynamic(prefill_a).data.copy()
+            ref_dec_a = ref_s.run_dynamic(decode_a).data.copy()
+        with OTPlanSession(plan_path, device="cuda") as ref_s2:
+            ref_pre_b = ref_s2.run_dynamic(prefill_b).data.copy()
+            ref_dec_b = ref_s2.run_dynamic(decode_b).data.copy()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        for label, src in (("mmap_file", plan_path), ("load_buffer", plan_bytes)):
+            # 1. Parent closes FIRST -> child executes cleanly & releases pins only on child close
+            p = OTPlanSession(src, device="cuda")
+            assert int(raw.cuda_backend_cached_weight_count()) > 0, f"{label}: must pin on load"
+            c = p.clone_workspace()
+            c_pinned = int(raw.cuda_backend_cached_weight_count())
+            assert c_pinned > 0
+            p.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == c_pinned
+            np.testing.assert_allclose(c.run_dynamic(prefill_a).data, ref_pre_a, rtol=1e-5, atol=1e-5)
+            np.testing.assert_allclose(c.run_dynamic(decode_a).data, ref_dec_a, rtol=1e-5, atol=1e-5)
+            c.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+            # 2. Child closes FIRST -> parent still executes cleanly
+            p = OTPlanSession(src, device="cuda")
+            c = p.clone_workspace()
+            c_pinned = int(raw.cuda_backend_cached_weight_count())
+            c.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == c_pinned
+            np.testing.assert_allclose(p.run_dynamic(prefill_a).data, ref_pre_a, rtol=1e-5, atol=1e-5)
+            p.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+            # 3. Multi-child with independent KV states + nested p -> c1 -> c2 (close p, close c1 -> c2 runs)
+            p = OTPlanSession(src, device="cuda")
+            c1 = p.clone_workspace()
+            c2 = c1.clone_workspace()
+            c_pinned = int(raw.cuda_backend_cached_weight_count())
+            assert c_pinned > 0
+
+            # Advance c1 and c2 on distinct prompts to prove KV isolation
+            np.testing.assert_allclose(c1.run_dynamic(prefill_a).data, ref_pre_a, rtol=1e-5, atol=1e-5)
+            np.testing.assert_allclose(c2.run_dynamic(prefill_b).data, ref_pre_b, rtol=1e-5, atol=1e-5)
+            assert c1.state_seq_len == 3 and c2.state_seq_len == 2
+
+            p.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == c_pinned
+            np.testing.assert_allclose(c1.run_dynamic(decode_a).data, ref_dec_a, rtol=1e-5, atol=1e-5)
+            c1.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == c_pinned
+            np.testing.assert_allclose(c2.run_dynamic(decode_b).data, ref_dec_b, rtol=1e-5, atol=1e-5)
+            c2.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+
+def test_bug04c_cuda_interleaved_hibernate_wake_clone_and_failure_rollbacks(
+    tmp_path: Path, _phase17_isolated_cuda_sim: Path, monkeypatch
+):
+    """Covers S1_FINAL_REVIEW.md#L9-11 & S1_FINAL_PATCH.md#L53:
+    - P -> clone A -> P.hibernate() -> A runs (incl. decode graph) -> clone B from hibernated P
+      (active: 1->2->1->2(P wake)->3(B created)) -> close P & A -> B runs -> B hibernate/close -> 0.
+    - Full-family hibernate -> 0 -> clone B from hibernated P (0->1->2) -> close P,A -> B runs -> close B -> 0.
+    - Wake-succeeds / clone-fails rollback (active_sessions stays exact; hibernating P drops cached to 0).
+    - Wake-fails rollback (both 'pin' and 'state' alloc failures leave is_hibernated=True & cached=0) + retry succeeds.
+    """
+    raw = _bind_cuda_cache_api(_phase17_isolated_cuda_sim)
+    raw.cuda_backend_reset_pool()
+    assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+    plan_path = _make_bug04c_llama_plan(tmp_path, "llama_4c_hib.otplan")
+    prefill = np.array([[2, 5, 9, 14]], dtype=np.int64)
+    decode = np.array([[19]], dtype=np.int64)
+
+    with _DeadlockAlarm(60):
+        with OTPlanSession(plan_path, device="cuda") as ref_s:
+            ref_pre = ref_s.run_dynamic(prefill).data.copy()
+            ref_dec = ref_s.run_dynamic(decode).data.copy()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # 1. Exact S1_FINAL_REVIEW.md#L11 sequence: P -> clone A -> P.hibernate() -> clone B from P
+        p = OTPlanSession(plan_path, device="cuda")
+        pinned_cnt = int(raw.cuda_backend_cached_weight_count())
+        assert pinned_cnt > 0  # prove pin actually happened!
+
+        a = p.clone_workspace()
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+
+        p.hibernate()
+        assert p.is_hibernated is True
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt  # A is still active!
+
+        # A runs prefill + decode (exercises L2573 decode graph setup under single-layer ws.mtx!)
+        np.testing.assert_allclose(a.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(a.run_dynamic(decode).data, ref_dec, rtol=1e-5, atol=1e-5)
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+
+        # Clone B from hibernated P (wakes P: active 1->2, creates B: 2->3)
+        b = p.clone_workspace()
+        assert p.is_hibernated is False
+        assert b.is_hibernated is False
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+
+        # Close P and A -> B must continue running with exact parity and active pins
+        p.close()
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        a.close()
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        np.testing.assert_allclose(b.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(b.run_dynamic(decode).data, ref_dec, rtol=1e-5, atol=1e-5)
+
+        # Last active session hibernates -> cached drops to 0; wakes -> rebuilds pin; closes -> 0
+        b.hibernate()
+        assert b.is_hibernated is True
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+        b.wake(prefetch=True)
+        assert b.is_hibernated is False
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        np.testing.assert_allclose(b.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
+        b.close()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # 2. All-hibernated family -> clone from hibernated P (0->1->2) -> close P & hibernated A -> B runs -> close B -> 0
+        p2 = OTPlanSession(plan_path, device="cuda")
+        a2 = p2.clone_workspace()
+        p2.hibernate()
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        a2.hibernate()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0  # all hibernated!
+        b2 = p2.clone_workspace()
+        assert p2.is_hibernated is False and b2.is_hibernated is False
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        p2.close()
+        a2.close()  # closing already-hibernated session must not decrement active_sessions!
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        np.testing.assert_allclose(b2.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
+        b2.close()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # 3. Parent hibernated -> clone wakes P, then clone alloc fails -> active_sessions must equal 1 (not 2!)
+        p3 = OTPlanSession(plan_path, device="cuda")
+        p3.hibernate()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+        monkeypatch.setenv("ONNX_CUDA_SIMULATE_CLONE_ALLOC_FAIL", "1")
+        with pytest.raises(RuntimeError, match="otplan_clone_workspace failed"):
+            p3.clone_workspace()
+        monkeypatch.delenv("ONNX_CUDA_SIMULATE_CLONE_ALLOC_FAIL", raising=False)
+        assert p3.is_hibernated is False
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        # Hibernating P must drop cached count cleanly back to 0 (proving no leaked +1 active_sessions!)
+        p3.hibernate()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # 4. Wake failure rollback ('pin' and 'state') leaves is_hibernated=True & cached=0, then retry succeeds!
+        for fail_mode in ("pin", "state"):
+            monkeypatch.setenv("ONNX_CUDA_SIMULATE_WAKE_ALLOC_FAIL", fail_mode)
+            with pytest.raises(RuntimeError, match="otplan_wake failed"):
+                p3.wake(prefetch=True)
+            monkeypatch.delenv("ONNX_CUDA_SIMULATE_WAKE_ALLOC_FAIL", raising=False)
+            assert p3.is_hibernated is True
+            assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # Retry wake cleanly
+        p3.wake(prefetch=True)
+        assert p3.is_hibernated is False
+        assert int(raw.cuda_backend_cached_weight_count()) == pinned_cnt
+        np.testing.assert_allclose(p3.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
+        p3.close()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+
+def test_bug04c_cuda_cache_clear_reset_pool_decode_replay_and_uma_subslot_safety(
+    tmp_path: Path, _phase17_isolated_cuda_sim: Path, monkeypatch
+):
+    """Covers S1_FINAL_REVIEW.md#L12-13:
+    - Public cuda_pin_static_tensor (Graph/executor) stays idempotent & clearable by cuda_clear_static_cache,
+      while active OTPlan family protected_refs survive cuda_clear_static_cache, public unpin, and reset_pool.
+    - Active decode graph survives cuda_clear_static_cache (no rebuild needed) AND cleanly invalidates &
+      rebuilds on cuda_backend_reset_pool (via ws.pool_epoch) with exact numerical replay parity.
+    - Whole-section mmap UMA registration (ONNX_CUDA_FORCE_UMA=1): sub-slot unpin on hibernate removes
+      only the static_cache alias and does NOT prematurely unregister the whole mmap UMA range.
+    """
+    raw = _bind_cuda_cache_api(_phase17_isolated_cuda_sim)
+    raw.cuda_backend_reset_pool()
+    assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+    plan_path = _make_bug04c_llama_plan(tmp_path, "llama_4c_pool.otplan")
+    prefill = np.array([[2, 5, 9]], dtype=np.int64)
+    dec1 = np.array([[11]], dtype=np.int64)
+    dec2 = np.array([[13]], dtype=np.int64)
+    dec3 = np.array([[17]], dtype=np.int64)
+
+    with _DeadlockAlarm(60):
+        # 1. Public pin idempotency & clearability vs protected OTPlan family pin
+        pub_buf = np.arange(16, dtype=np.float32)
+        assert raw.cuda_pin_static_tensor(pub_buf.ctypes.data, pub_buf.nbytes) == 1
+        assert raw.cuda_pin_static_tensor(pub_buf.ctypes.data, pub_buf.nbytes) == 1  # idempotent
+        assert int(raw.cuda_backend_cached_weight_count()) == 1
+        raw.cuda_clear_static_cache()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0  # public pin cleared!
+
+        # 2. Reference 3-step decode sequence
+        with OTPlanSession(plan_path, device="cuda") as ref:
+            ref_pre = ref.run_dynamic(prefill).data.copy()
+            ref_d1 = ref.run_dynamic(dec1).data.copy()
+            ref_d2 = ref.run_dynamic(dec2).data.copy()
+            ref_d3 = ref.run_dynamic(dec3).data.copy()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # 3. Live decode session + clear_static_cache + reset_pool + replay verification
+        sess = OTPlanSession(plan_path, device="cuda")
+        fam_cnt = int(raw.cuda_backend_cached_weight_count())
+        assert fam_cnt > 0
+        # Also pin an unprotected public buffer alongside the active session
+        assert raw.cuda_pin_static_tensor(pub_buf.ctypes.data, pub_buf.nbytes) == 1
+        assert int(raw.cuda_backend_cached_weight_count()) == fam_cnt + 1
+
+        np.testing.assert_allclose(sess.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(sess.run_dynamic(dec1).data, ref_d1, rtol=1e-5, atol=1e-5)
+        is_sim = nn.cuda_is_simulated()
+        if is_sim:
+            assert sess.cuda_graph_captured is True
+            assert sess.cuda_graph_launches == 1
+
+        # Clear static cache: drops ONLY unprotected public pin, preserves family pins & decode graph!
+        raw.cuda_clear_static_cache()
+        assert int(raw.cuda_backend_cached_weight_count()) == fam_cnt
+        np.testing.assert_allclose(sess.run_dynamic(dec2).data, ref_d2, rtol=1e-5, atol=1e-5)
+        if is_sim:
+            assert sess.cuda_graph_launches == 2
+
+        # Reset entire pool: frees scratch_ptrs & bumps pool_epoch, preserves family pins,
+        # and next decode step cleanly invalidates & rebuilds the decode graph with exact parity!
+        raw.cuda_backend_reset_pool()
+        assert int(raw.cuda_backend_cached_weight_count()) == fam_cnt
+        np.testing.assert_allclose(sess.run_dynamic(dec3).data, ref_d3, rtol=1e-5, atol=1e-5)
+        if is_sim:
+            assert sess.cuda_graph_captured is True
+            assert sess.cuda_graph_launches == 3
+
+        sess.close()
+        assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+        # 4. Whole-section mmap UMA registration safety on sub-slot unpin/hibernate/wake (host-sim & UMA)
+        prev_uma = int(raw.cuda_backend_get_uma_zero_copy())
+        try:
+            raw.cuda_backend_set_uma_zero_copy(1)
+            u_sess = OTPlanSession(plan_path, device="cuda")
+            assert u_sess.is_mmapped is True
+            u_cnt = int(raw.cuda_backend_cached_weight_count())
+            assert u_cnt > 0
+            u_out1 = u_sess.run_dynamic(prefill).data.copy()
+            np.testing.assert_allclose(u_out1, ref_pre, rtol=1e-5, atol=1e-5)
+
+            # Hibernate unpins sub-slot aliases without unregistering the whole-section mmap UMA range
+            u_sess.hibernate()
+            assert int(raw.cuda_backend_cached_weight_count()) == 0
+
+            # Wake re-binds sub-slots to the still-registered whole-section mmap UMA range cleanly!
+            hits_before = int(raw.cuda_backend_uma_zero_copy_hits())
+            u_sess.wake(prefetch=True)
+            assert int(raw.cuda_backend_cached_weight_count()) == u_cnt
+            u_out2 = u_sess.run_dynamic(prefill).data.copy()
+            np.testing.assert_allclose(u_out2, ref_pre, rtol=1e-5, atol=1e-5)
+            assert int(raw.cuda_backend_uma_zero_copy_hits()) > hits_before
+            u_sess.close()
+            assert int(raw.cuda_backend_cached_weight_count()) == 0
+        finally:
+            raw.cuda_backend_set_uma_zero_copy(prev_uma)

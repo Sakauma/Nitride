@@ -349,9 +349,11 @@ CRT_HOST_DEVICE static inline size_t crt_bcast_offset(size_t out_idx, CrtShapeAr
 }
 
 struct CrtStaticEntry {
-    void* dev_ptr;
-    size_t nbytes;
-    bool is_uma_alias;
+    void* dev_ptr = nullptr;
+    size_t nbytes = 0;
+    bool is_uma_alias = false;
+    bool owns_uma_reg = false;
+    uint32_t protected_refs = 0;
 };
 
 struct CrtUmaRange {
@@ -382,6 +384,7 @@ struct CrtWorkspace {
     size_t d2h_transfers = 0;
     size_t h2d_bytes = 0;
     size_t d2h_bytes = 0;
+    uint64_t pool_epoch = 0;
 #if defined(__CUDACC__)
     cudaStream_t stream = nullptr;
     bool stream_ready = false;
@@ -429,6 +432,9 @@ void* crt_resolve_uma_dev_ptr(CrtWorkspace& ws, const void* host_ptr, size_t nby
 int crt_uma_register_locked(CrtWorkspace& ws, const void* host_ptr, size_t nbytes);
 int crt_uma_register_readonly_locked(CrtWorkspace& ws, const void* host_ptr, size_t nbytes);
 void crt_uma_unregister_locked(CrtWorkspace& ws, const void* host_ptr);
+void crt_uma_free_locked(CrtWorkspace& ws, void* host_ptr);
+int crt_pin_static_tensor_locked(CrtWorkspace& ws, const void* host_ptr, size_t nbytes, bool add_protected_ref);
+void crt_unpin_static_tensor_locked(CrtWorkspace& ws, const void* host_ptr, bool release_protected_ref);
 const void* crt_upload_input(int slot, const Tensor* t);
 void* crt_prepare_output(int slot, Tensor* t);
 void crt_download_output(Tensor* t, const void* dev_ptr);

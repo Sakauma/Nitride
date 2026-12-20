@@ -8,6 +8,8 @@
 #include "cuda_runtime_internal.cuh"
 #include "../tensor_ops/internal/otplan_format.h"
 #include "../tensor_ops/internal/otplan_dyn_shape.h"
+#include <memory>
+#include <utility>
 #include "../tensor_ops/internal/otplan_exec_helpers.h"
 
 const int32_t* g_crt_active_dev_seq_cursor = nullptr;
@@ -710,21 +712,112 @@ struct CudaOTPlanStateBinding {
     const uint8_t* data_ptr() const { return uma_ptr ? uma_ptr : (buf.empty() ? nullptr : buf.data()); }
 };
 
-struct CudaOTPlanContext {
-    uint32_t num_slots;
-    uint32_t num_steps;
-    uint32_t num_inputs;
-    uint32_t num_outputs;
-    uint32_t num_arena_buffers;
-    size_t total_arena_bytes;
-    size_t unpooled_bytes;
+struct CudaOTPlanSharedWeights {
+    std::vector<uint8_t> const_blob;
+    void* uma_const_pool = nullptr;
+    const uint8_t* const_ptr = nullptr;
     size_t const_blob_bytes = 0;
+    void* mmap_base = nullptr;
+    size_t mmap_size = 0;
+    int is_mmapped = 0;
+    int uma_ro_fallback = 0;
+    std::vector<const void*> uma_reg_ptrs;
+    std::vector<std::pair<const void*, size_t>> const_slots;
+    // Guarded by crt_workspace().mtx:
+    uint32_t active_sessions = 0;
+    std::unordered_set<const void*> pinned_ptrs;
+
+    ~CudaOTPlanSharedWeights() {
+        {
+            CrtWorkspace& ws = crt_workspace();
+            std::lock_guard<std::mutex> lock(ws.mtx);
+            for (const void* p : pinned_ptrs) {
+                crt_unpin_static_tensor_locked(ws, p, true);
+            }
+            pinned_ptrs.clear();
+            for (const void* up : uma_reg_ptrs) {
+                crt_uma_unregister_locked(ws, up);
+            }
+            uma_reg_ptrs.clear();
+            if (uma_const_pool) {
+                crt_uma_free_locked(ws, uma_const_pool);
+                uma_const_pool = nullptr;
+            }
+        }
+        if (is_mmapped && mmap_base && mmap_size > 0) {
+            munmap(mmap_base, mmap_size);
+            mmap_base = nullptr;
+            mmap_size = 0;
+            is_mmapped = 0;
+        }
+    }
+};
+
+static int crt_shared_pin_slot_locked(
+    CrtWorkspace& ws, CudaOTPlanSharedWeights& sw, const void* ptr, size_t nbytes
+) {
+    if (!ptr || nbytes == 0) return 1;
+    if (sw.pinned_ptrs.find(ptr) != sw.pinned_ptrs.end()) return 1;
+    if (!crt_pin_static_tensor_locked(ws, ptr, nbytes, true)) return 0;
+    sw.pinned_ptrs.insert(ptr);
+    return 1;
+}
+
+static int crt_shared_pin_all_locked(
+    CrtWorkspace& ws, CudaOTPlanSharedWeights& sw, bool allow_wake_fault_inject
+) {
+    const char* fw = allow_wake_fault_inject ? getenv("ONNX_CUDA_SIMULATE_WAKE_ALLOC_FAIL") : nullptr;
+    bool inject_pin_fail = (fw && strcmp(fw, "pin") == 0);
+    std::vector<const void*> newly_added;
+    newly_added.reserve(sw.const_slots.size());
+    for (size_t i = 0; i < sw.const_slots.size(); ++i) {
+        const void* ptr = sw.const_slots[i].first;
+        size_t nb = sw.const_slots[i].second;
+        if (!ptr || nb == 0) continue;
+        if (sw.pinned_ptrs.find(ptr) != sw.pinned_ptrs.end()) continue;
+        if (inject_pin_fail && (newly_added.size() >= 1U || sw.const_slots.size() == 1U)) {
+            for (const void* p : newly_added) {
+                crt_unpin_static_tensor_locked(ws, p, true);
+                sw.pinned_ptrs.erase(p);
+            }
+            return 0;
+        }
+        if (!crt_pin_static_tensor_locked(ws, ptr, nb, true)) {
+            for (const void* p : newly_added) {
+                crt_unpin_static_tensor_locked(ws, p, true);
+                sw.pinned_ptrs.erase(p);
+            }
+            return 0;
+        }
+        sw.pinned_ptrs.insert(ptr);
+        newly_added.push_back(ptr);
+    }
+    return 1;
+}
+
+static void crt_shared_unpin_all_locked(CrtWorkspace& ws, CudaOTPlanSharedWeights& sw) {
+    for (const void* p : sw.pinned_ptrs) {
+        crt_unpin_static_tensor_locked(ws, p, true);
+    }
+    sw.pinned_ptrs.clear();
+}
+
+struct CudaOTPlanContext {
+    uint32_t num_slots = 0;
+    uint32_t num_steps = 0;
+    uint32_t num_inputs = 0;
+    uint32_t num_outputs = 0;
+    uint32_t num_arena_buffers = 0;
+    size_t total_arena_bytes = 0;
+    size_t unpooled_bytes = 0;
+    size_t const_blob_bytes = 0;
+    std::shared_ptr<CudaOTPlanSharedWeights> shared;
+    bool counted_active = false;
     std::vector<OTPlanIOTensorDesc> inputs;
     std::vector<OTPlanIOTensorDesc> outputs;
     std::vector<int> input_slots;
     std::vector<int> output_slots;
     std::vector<int> exec_output_slots;
-    std::vector<const void*> uma_reg_ptrs;
     std::vector<int> shapes_pool;
     std::vector<int> init_shapes;
     std::vector<int> init_ndims;
@@ -740,24 +833,18 @@ struct CudaOTPlanContext {
     const OTLoraContext* active_lora = nullptr;
     float lora_scale_mult = 1.0f;
     void* uma_session_pool = nullptr;
-    void* uma_const_pool = nullptr;
     int uma_session_pool_active = 0;
-    int uma_ro_fallback = 0;
     int kv_inplace_active = 0;
     std::vector<CudaOTPlanStateBinding> states;
     int cur_state_seq = 0;
     int shapes_dirty = 0;
-    std::vector<uint8_t> const_blob;
-    const uint8_t* const_ptr = nullptr;
-    void* mmap_base = nullptr;
-    size_t mmap_size = 0;
     int is_mmapped = 0;
     int is_hibernated = 0;
-    std::vector<const void*> pinned_ptrs;
     uint64_t dummy_word = 0;
     int decode_graph_ready = 0;
     int decode_graph_disabled = 0;
     int decode_graph_batch = 0;
+    uint64_t decode_graph_pool_epoch = 0;
     int cuda_graph_captures = 0;
     int cuda_graph_launches = 0;
     int32_t* dev_seq_cursor = nullptr;
@@ -779,6 +866,47 @@ struct CudaOTPlanContext {
     cudaGraphExec_t decode_cuda_graph_exec = nullptr;
 #endif
 };
+
+static void crt_invalidate_decode_graph_locked(CrtWorkspace& ws, CudaOTPlanContext* ctx, bool free_sampling_bufs) {
+    if (!ctx) return;
+#if defined(__CUDACC__)
+    if (ctx->decode_cuda_graph_exec && ws.stream_ready) {
+        cudaStreamSynchronize(ws.stream);
+    }
+    if (ctx->decode_cuda_graph_exec) {
+        cudaGraphExecDestroy(ctx->decode_cuda_graph_exec);
+        ctx->decode_cuda_graph_exec = nullptr;
+    }
+    if (ctx->decode_cuda_graph) {
+        cudaGraphDestroy(ctx->decode_cuda_graph);
+        ctx->decode_cuda_graph = nullptr;
+    }
+#else
+    (void)ws;
+#endif
+    for (void* dp : ctx->decode_owned_dev_bufs) {
+        if (dp) crt_raw_device_free(dp);
+    }
+    ctx->decode_owned_dev_bufs.clear();
+    std::vector<Tensor>().swap(ctx->decode_dev_slots);
+    std::vector<int>().swap(ctx->decode_shapes_pool);
+    if (ctx->dev_seq_cursor) { crt_raw_device_free(ctx->dev_seq_cursor); ctx->dev_seq_cursor = nullptr; }
+    if (ctx->dev_decode_in_tok) { crt_raw_device_free(ctx->dev_decode_in_tok); ctx->dev_decode_in_tok = nullptr; }
+    if (ctx->dev_decode_logits) { crt_raw_device_free(ctx->dev_decode_logits); ctx->dev_decode_logits = nullptr; }
+    ctx->dev_decode_logits_bytes = 0;
+    ctx->dev_pos_ids_ptr = nullptr;
+    ctx->decode_graph_ready = 0;
+    ctx->decode_graph_batch = 0;
+    ctx->decode_graph_pool_epoch = 0;
+    if (free_sampling_bufs) {
+        if (ctx->dev_sampled_tok) { crt_raw_device_free(ctx->dev_sampled_tok); ctx->dev_sampled_tok = nullptr; }
+        if (ctx->dev_hist_buf) { crt_raw_device_free(ctx->dev_hist_buf); ctx->dev_hist_buf = nullptr; }
+        if (ctx->dev_rng_buf) { crt_raw_device_free(ctx->dev_rng_buf); ctx->dev_rng_buf = nullptr; }
+        if (ctx->dev_vocab_mask) { crt_raw_device_free(ctx->dev_vocab_mask); ctx->dev_vocab_mask = nullptr; }
+        ctx->dev_hist_cap = 0;
+        ctx->dev_vocab_mask_cap = 0;
+    }
+}
 
 extern "C" {
 
@@ -1574,21 +1702,7 @@ void otplan_destroy(void* handle) {
     {
         CrtWorkspace& ws = crt_workspace();
         std::lock_guard<std::mutex> lock(ws.mtx);
-        for (void* dp : ctx->decode_owned_dev_bufs) {
-            if (dp) crt_raw_device_free(dp);
-        }
-        ctx->decode_owned_dev_bufs.clear();
-        if (ctx->dev_seq_cursor) { crt_raw_device_free(ctx->dev_seq_cursor); ctx->dev_seq_cursor = nullptr; }
-        if (ctx->dev_decode_in_tok) { crt_raw_device_free(ctx->dev_decode_in_tok); ctx->dev_decode_in_tok = nullptr; }
-        if (ctx->dev_decode_logits) { crt_raw_device_free(ctx->dev_decode_logits); ctx->dev_decode_logits = nullptr; }
-        if (ctx->dev_sampled_tok) { crt_raw_device_free(ctx->dev_sampled_tok); ctx->dev_sampled_tok = nullptr; }
-        if (ctx->dev_hist_buf) { crt_raw_device_free(ctx->dev_hist_buf); ctx->dev_hist_buf = nullptr; }
-        if (ctx->dev_rng_buf) { crt_raw_device_free(ctx->dev_rng_buf); ctx->dev_rng_buf = nullptr; }
-        if (ctx->dev_vocab_mask) { crt_raw_device_free(ctx->dev_vocab_mask); ctx->dev_vocab_mask = nullptr; }
-#if defined(__CUDACC__)
-        if (ctx->decode_cuda_graph_exec) { cudaGraphExecDestroy(ctx->decode_cuda_graph_exec); ctx->decode_cuda_graph_exec = nullptr; }
-        if (ctx->decode_cuda_graph) { cudaGraphDestroy(ctx->decode_cuda_graph); ctx->decode_cuda_graph = nullptr; }
-#endif
+        crt_invalidate_decode_graph_locked(ws, ctx, true);
         for (auto& sb : ctx->states) {
             ws.persistent_state_dev.erase(sb.data_ptr());
             if (sb.dev_ptr) {
@@ -1596,24 +1710,20 @@ void otplan_destroy(void* handle) {
                 sb.dev_ptr = nullptr;
             }
         }
+        if (ctx->uma_session_pool) {
+            crt_uma_free_locked(ws, ctx->uma_session_pool);
+            ctx->uma_session_pool = nullptr;
+            ctx->uma_session_pool_active = 0;
+        }
+        if (ctx->counted_active && ctx->shared) {
+            ctx->counted_active = false;
+            if (ctx->shared->active_sessions > 0) ctx->shared->active_sessions -= 1;
+            if (ctx->shared->active_sessions == 0) {
+                crt_shared_unpin_all_locked(ws, *ctx->shared);
+            }
+        }
     }
-    for (const void* p : ctx->pinned_ptrs) {
-        cuda_unpin_static_tensor(p);
-    }
-    for (const void* up : ctx->uma_reg_ptrs) {
-        cuda_uma_unregister_host(up);
-    }
-    if (ctx->uma_session_pool) {
-        cuda_uma_free(ctx->uma_session_pool);
-        ctx->uma_session_pool = nullptr;
-    }
-    if (ctx->uma_const_pool) {
-        cuda_uma_free(ctx->uma_const_pool);
-        ctx->uma_const_pool = nullptr;
-    }
-    if (ctx->is_mmapped && ctx->mmap_base && ctx->mmap_size > 0) {
-        munmap(ctx->mmap_base, ctx->mmap_size);
-    }
+    // Release ws.mtx BEFORE delete ctx so ~CudaOTPlanSharedWeights() takes ws.mtx cleanly (no reentrancy).
     delete ctx;
 }
 
@@ -1635,6 +1745,8 @@ static CudaOTPlanContext* crt_otplan_parse_internal(const void* data, size_t siz
     if (size < off + in_bytes + out_bytes + arena_tbl_bytes + slot_tbl_bytes + steps_bytes) return nullptr;
 
     auto* ctx = new CudaOTPlanContext();
+    ctx->shared = std::make_shared<CudaOTPlanSharedWeights>();
+    ctx->shared->const_blob_bytes = (size_t)hdr.const_blob_bytes;
     ctx->num_slots = hdr.num_slots;
     ctx->num_steps = hdr.num_steps;
     ctx->num_inputs = hdr.num_inputs;
@@ -1732,24 +1844,24 @@ static CudaOTPlanContext* crt_otplan_parse_internal(const void* data, size_t siz
         if (use_uma) {
             if (zero_copy_mmap && (((uintptr_t)(base + aligned_off)) % 16U == 0U) &&
                 cuda_uma_register_readonly_host(base + aligned_off, cb_sz)) {
-                ctx->const_ptr = base + aligned_off;
-                ctx->uma_reg_ptrs.push_back(base + aligned_off);
+                ctx->shared->const_ptr = base + aligned_off;
+                ctx->shared->uma_reg_ptrs.push_back(base + aligned_off);
             } else {
-                ctx->uma_const_pool = cuda_uma_alloc(cb_sz);
-                if (ctx->uma_const_pool) {
-                    memcpy(ctx->uma_const_pool, base + aligned_off, cb_sz);
-                    ctx->const_ptr = (const uint8_t*)ctx->uma_const_pool;
-                    if (zero_copy_mmap) ctx->uma_ro_fallback = 1;
+                ctx->shared->uma_const_pool = cuda_uma_alloc(cb_sz);
+                if (ctx->shared->uma_const_pool) {
+                    memcpy(ctx->shared->uma_const_pool, base + aligned_off, cb_sz);
+                    ctx->shared->const_ptr = (const uint8_t*)ctx->shared->uma_const_pool;
+                    if (zero_copy_mmap) ctx->shared->uma_ro_fallback = 1;
                 } else {
-                    ctx->const_blob.assign(base + aligned_off, base + aligned_off + cb_sz);
-                    ctx->const_ptr = ctx->const_blob.data();
+                    ctx->shared->const_blob.assign(base + aligned_off, base + aligned_off + cb_sz);
+                    ctx->shared->const_ptr = ctx->shared->const_blob.data();
                 }
             }
         } else if (zero_copy_mmap && (((uintptr_t)(base + aligned_off)) % 16U == 0U)) {
-            ctx->const_ptr = base + aligned_off;
+            ctx->shared->const_ptr = base + aligned_off;
         } else {
-            ctx->const_blob.assign(base + aligned_off, base + aligned_off + cb_sz);
-            ctx->const_ptr = ctx->const_blob.data();
+            ctx->shared->const_blob.assign(base + aligned_off, base + aligned_off + cb_sz);
+            ctx->shared->const_ptr = ctx->shared->const_blob.data();
         }
     }
 
@@ -1777,12 +1889,10 @@ static CudaOTPlanContext* crt_otplan_parse_internal(const void* data, size_t siz
             if (sd.nbytes == 0) {
                 ctx->slots[s].data = &ctx->dummy_word;
             } else {
-                if (!ctx->const_ptr || sd.const_offset + sd.nbytes > hdr.const_blob_bytes) { otplan_destroy(ctx); return nullptr; }
-                void* cptr = const_cast<uint8_t*>(ctx->const_ptr) + (size_t)sd.const_offset;
+                if (!ctx->shared->const_ptr || sd.const_offset + sd.nbytes > hdr.const_blob_bytes) { otplan_destroy(ctx); return nullptr; }
+                void* cptr = const_cast<uint8_t*>(ctx->shared->const_ptr) + (size_t)sd.const_offset;
                 ctx->slots[s].data = cptr;
-                if (cuda_pin_static_tensor(cptr, (size_t)sd.nbytes)) {
-                    ctx->pinned_ptrs.push_back(cptr);
-                }
+                ctx->shared->const_slots.emplace_back(cptr, (size_t)sd.nbytes);
             }
         } else if (sd.storage_kind == OTPLAN_STORAGE_ARENA_POOL) {
             if (sd.nbytes == 0) {
@@ -1882,6 +1992,9 @@ static CudaOTPlanContext* crt_otplan_parse_internal(const void* data, size_t siz
                 if (!found) ctx->exec_output_slots.push_back(sb.present_slot);
             }
         }
+        (void)crt_shared_pin_all_locked(ws, *ctx->shared, false);
+        ctx->shared->active_sessions = 1;
+        ctx->counted_active = true;
     }
     return ctx;
 }
@@ -1907,8 +2020,9 @@ void* otplan_load_file(const char* path) {
                     munmap(mptr, msz);
                     return nullptr;
                 }
-                ctx->mmap_base = mptr;
-                ctx->mmap_size = msz;
+                ctx->shared->mmap_base = mptr;
+                ctx->shared->mmap_size = msz;
+                ctx->shared->is_mmapped = 1;
                 ctx->is_mmapped = 1;
                 crt_prof_track_cuda_session(ctx);
                 return ctx;
@@ -1938,7 +2052,8 @@ int otplan_uma_session_pool_active(const void* handle) {
 }
 
 int otplan_uma_ro_fallback_used(const void* handle) {
-    return handle ? ((const CudaOTPlanContext*)handle)->uma_ro_fallback : 0;
+    const auto* ctx = (const CudaOTPlanContext*)handle;
+    return (ctx && ctx->shared) ? ctx->shared->uma_ro_fallback : 0;
 }
 
 int otplan_kv_inplace_active(const void* handle) {
@@ -2811,12 +2926,18 @@ static int crt_try_setup_decode_graph(
                 continue;
             }
             if (ctx->slot_kinds[i] == OTPLAN_STORAGE_CONSTANT_BLOB) {
-                void* cdp = crt_raw_device_alloc(cap_b > 64U ? cap_b : 64U);
-                if (!cdp) { ctx->decode_graph_disabled = 1; return 0; }
-                crt_raw_h2d(cdp, hp, cap_b);
-                ws.static_cache[hp] = {cdp, cap_b, 0};
-                ctx->pinned_ptrs.push_back(hp);
-                ctx->decode_dev_slots[i].data = cdp;
+                if (!ctx->shared || !crt_shared_pin_slot_locked(ws, *ctx->shared, hp, cap_b)) {
+                    crt_invalidate_decode_graph_locked(ws, ctx, false);
+                    ctx->decode_graph_disabled = 1;
+                    return 0;
+                }
+                auto sit2 = ws.static_cache.find(hp);
+                if (sit2 == ws.static_cache.end() || !sit2->second.dev_ptr) {
+                    crt_invalidate_decode_graph_locked(ws, ctx, false);
+                    ctx->decode_graph_disabled = 1;
+                    return 0;
+                }
+                ctx->decode_dev_slots[i].data = sit2->second.dev_ptr;
                 continue;
             }
             auto hit = host_to_dev.find(hp);
@@ -2837,6 +2958,7 @@ static int crt_try_setup_decode_graph(
         }
         crt_acquire_scratch(10, (size_t)batch_size * 128U * 32U * 2U * sizeof(float));
         crt_acquire_scratch(11, (size_t)batch_size * 128U * 32U * 256U * sizeof(float));
+        ctx->decode_graph_pool_epoch = ws.pool_epoch;
     }
 
 #if defined(__CUDACC__)
@@ -2868,6 +2990,10 @@ static int crt_try_setup_decode_graph(
         }
         if (!cap_ok) {
             (void)cudaGetLastError();
+            {
+                std::lock_guard<std::mutex> lock(ws.mtx);
+                crt_invalidate_decode_graph_locked(ws, ctx, false);
+            }
             ctx->decode_graph_disabled = 1;
             return 0;
         }
@@ -2887,6 +3013,13 @@ static int crt_run_decode_graph_step(
     bool copy_logits_to_host,
     const OTPlanProbedOutSpec* expected_out
 ) {
+    {
+        CrtWorkspace& ws_chk = crt_workspace();
+        std::lock_guard<std::mutex> lock(ws_chk.mtx);
+        if (ctx->decode_graph_ready && ctx->decode_graph_pool_epoch != ws_chk.pool_epoch) {
+            crt_invalidate_decode_graph_locked(ws_chk, ctx, false);
+        }
+    }
     if (!ctx->decode_graph_ready) {
         if (!crt_try_setup_decode_graph(ctx, batch_size, expected_out)) return 0;
     }
@@ -3514,9 +3647,12 @@ int orinflow_abi_version(void) { return 13; }
 
 void* otplan_clone_workspace(const void* base_handle) {
     const auto* b = (const CudaOTPlanContext*)base_handle;
-    if (!b) return nullptr;
+    if (!b || !b->shared) return nullptr;
     if (b->is_hibernated && !otplan_wake(const_cast<void*>(base_handle), 1)) return nullptr;
-    auto* c = new CudaOTPlanContext();
+    auto* c = new (std::nothrow) CudaOTPlanContext();
+    if (!c) return nullptr;
+    c->shared = b->shared;
+    c->counted_active = false;
     c->num_slots = b->num_slots;
     c->num_steps = b->num_steps;
     c->num_inputs = b->num_inputs;
@@ -3538,7 +3674,6 @@ void* otplan_clone_workspace(const void* base_handle) {
     c->slot_arena_ids = b->slot_arena_ids;
     c->const_blob_bytes = b->const_blob_bytes;
     c->steps = b->steps;
-    c->const_ptr = b->const_ptr;
     c->is_mmapped = 0;
     c->active_lora = b->active_lora;
     c->lora_scale_mult = b->lora_scale_mult;
@@ -3560,55 +3695,93 @@ void* otplan_clone_workspace(const void* base_handle) {
         if (c->slot_kinds[s] == OTPLAN_STORAGE_CONSTANT_BLOB) {
             c->slots[s].data = (b->slots[s].data == &b->dummy_word) ? (void*)&c->dummy_word : b->slots[s].data;
         } else if (c->slot_kinds[s] == OTPLAN_STORAGE_ARENA_POOL) {
-            int found_a = -1;
-            for (uint32_t a = 0; a < b->num_arena_buffers; ++a) {
-                if (b->slots[s].data == b->arena_ptrs_raw[a]) { found_a = (int)a; break; }
+            int aid = (s < c->slot_arena_ids.size()) ? c->slot_arena_ids[s] : -1;
+            if (aid >= 0 && (uint32_t)aid < c->num_arena_buffers && c->slot_caps[s] > 0) {
+                c->slots[s].data = (void*)c->arena_ptrs_raw[(size_t)aid];
+            } else {
+                c->slots[s].data = (void*)&c->dummy_word;
             }
-            c->slots[s].data = (found_a >= 0) ? (void*)c->arena_ptrs_raw[(size_t)found_a] : (void*)&c->dummy_word;
         } else {
             c->slots[s].data = &c->dummy_word;
         }
     }
-    CrtWorkspace& ws = crt_workspace();
-    std::lock_guard<std::mutex> lock(ws.mtx);
-    c->states.resize(b->states.size());
-    for (size_t i = 0; i < b->states.size(); ++i) {
-        const auto& src_sb = b->states[i];
-        auto& sb = c->states[i];
-        sb.past_slot = src_sb.past_slot;
-        sb.present_slot = src_sb.present_slot;
-        sb.kind = src_sb.kind;
-        sb.max_seq_len = src_sb.max_seq_len;
-        sb.cap_bytes = src_sb.cap_bytes;
-        sb.in_place_alias = src_sb.in_place_alias;
-        size_t cap_al = (sb.cap_bytes + 63U) & ~(size_t)63U;
-        sb.buf.assign(cap_al, 0);
-        sb.dev_ptr = crt_raw_device_alloc(cap_al);
-        if (sb.dev_ptr) {
+
+    const char* sim_clone_fail = getenv("ONNX_CUDA_SIMULATE_CLONE_ALLOC_FAIL");
+    bool inject_clone_fail = (sim_clone_fail && sim_clone_fail[0] == '1');
+    bool alloc_ok = true;
+    {
+        CrtWorkspace& ws = crt_workspace();
+        std::lock_guard<std::mutex> lock(ws.mtx);
+        c->states.resize(b->states.size());
+        for (size_t i = 0; i < b->states.size(); ++i) {
+            const auto& src_sb = b->states[i];
+            auto& sb = c->states[i];
+            sb.past_slot = src_sb.past_slot;
+            sb.present_slot = src_sb.present_slot;
+            sb.kind = src_sb.kind;
+            sb.max_seq_len = src_sb.max_seq_len;
+            sb.cap_bytes = src_sb.cap_bytes;
+            sb.in_place_alias = src_sb.in_place_alias;
+            size_t cap_al = (sb.cap_bytes + 63U) & ~(size_t)63U;
+            sb.buf.assign(cap_al, 0);
+            if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ ||
+                sb.kind == OTPLAN_STORAGE_PERSISTENT_STATE ||
+                sb.kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV) {
+                if (inject_clone_fail && i + 1 == b->states.size()) {
+                    alloc_ok = false;
+                    break;
+                }
+                sb.dev_ptr = crt_raw_device_alloc(cap_al);
+                if (!sb.dev_ptr) {
+                    alloc_ok = false;
+                    break;
+                }
 #if defined(__CUDACC__)
-            cudaMemset(sb.dev_ptr, 0, cap_al);
+                cudaMemset(sb.dev_ptr, 0, cap_al);
 #else
-            memset(sb.dev_ptr, 0, cap_al);
+                memset(sb.dev_ptr, 0, cap_al);
 #endif
-            ws.persistent_state_dev[sb.data_ptr()] = sb.dev_ptr;
-        }
-        c->slots[(size_t)sb.past_slot].data = sb.data_ptr();
-        if ((sb.kind == OTPLAN_STORAGE_PERSISTENT_STATE || sb.kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV) && sb.dev_ptr &&
-            sb.present_slot >= 0 && (uint32_t)sb.present_slot < c->num_slots) {
-            bool is_ext_out = false;
-            for (int eo : c->output_slots) {
-                if (eo == sb.present_slot) { is_ext_out = true; break; }
+                ws.persistent_state_dev[sb.data_ptr()] = sb.dev_ptr;
+            } else if (inject_clone_fail && i + 1 == b->states.size()) {
+                alloc_ok = false;
+                break;
             }
-            if (!is_ext_out) sb.in_place_alias = 1;
+            c->slots[(size_t)sb.past_slot].data = sb.data_ptr();
+            if ((sb.kind == OTPLAN_STORAGE_PERSISTENT_STATE || sb.kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV) && sb.dev_ptr &&
+                sb.present_slot >= 0 && (uint32_t)sb.present_slot < c->num_slots) {
+                bool is_ext_out = false;
+                for (int eo : c->output_slots) {
+                    if (eo == sb.present_slot) { is_ext_out = true; break; }
+                }
+                if (!is_ext_out) sb.in_place_alias = 1;
+            }
+            if (sb.in_place_alias && sb.present_slot >= 0 && (uint32_t)sb.present_slot < c->num_slots) {
+                c->slots[(size_t)sb.present_slot].data = sb.data_ptr();
+                if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) c->kv_inplace_active = 1;
+            }
+            if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ && c->slots[(size_t)sb.past_slot].ndim == 4) {
+                c->slots[(size_t)sb.past_slot].shape[2] = 0;
+                c->slots[(size_t)sb.past_slot].size = 0;
+            }
         }
-        if (sb.in_place_alias && sb.present_slot >= 0 && (uint32_t)sb.present_slot < c->num_slots) {
-            c->slots[(size_t)sb.present_slot].data = sb.data_ptr();
-            if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) c->kv_inplace_active = 1;
+        if (alloc_ok && inject_clone_fail && b->states.empty()) {
+            alloc_ok = false;
         }
-        if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ && c->slots[(size_t)sb.past_slot].ndim == 4) {
-            c->slots[(size_t)sb.past_slot].shape[2] = 0;
-            c->slots[(size_t)sb.past_slot].size = 0;
+        if (alloc_ok) {
+            if (c->shared->active_sessions == 0) {
+                if (!crt_shared_pin_all_locked(ws, *c->shared, false)) {
+                    alloc_ok = false;
+                }
+            }
         }
+        if (alloc_ok) {
+            c->shared->active_sessions += 1;
+            c->counted_active = true;
+        }
+    }
+    if (!alloc_ok) {
+        otplan_destroy(c);
+        return nullptr;
     }
     crt_prof_track_cuda_session(c);
     return c;
@@ -4140,7 +4313,7 @@ int otplan_import_recurrent_state(void* handle, const void* in_buf, size_t buf_s
 size_t otplan_footprint_bytes(const void* handle) {
     const auto* ctx = (const CudaOTPlanContext*)handle;
     if (!ctx) return 0;
-    size_t total = ctx->is_mmapped ? ctx->mmap_size : ctx->const_blob_bytes;
+    size_t total = (ctx->is_mmapped && ctx->shared) ? ctx->shared->mmap_size : ctx->const_blob_bytes;
     for (size_t cap : ctx->arena_caps_saved) total += cap;
     for (const auto& sb : ctx->states) total += sb.cap_bytes;
     return total;
@@ -4161,32 +4334,14 @@ int otplan_hibernate(void* handle) {
     auto* ctx = (CudaOTPlanContext*)handle;
     if (!ctx) return 0;
     if (ctx->is_hibernated) return 1;
+    bool should_madvise_dontneed = false;
+    void* madv_base = nullptr;
+    size_t madv_size = 0;
     {
         CrtWorkspace& ws = crt_workspace();
         std::lock_guard<std::mutex> lock(ws.mtx);
-        for (void* dp : ctx->decode_owned_dev_bufs) {
-            if (dp) crt_raw_device_free(dp);
-        }
-        ctx->decode_owned_dev_bufs.clear();
-        std::vector<Tensor>().swap(ctx->decode_dev_slots);
-        std::vector<int>().swap(ctx->decode_shapes_pool);
-        if (ctx->dev_seq_cursor) { crt_raw_device_free(ctx->dev_seq_cursor); ctx->dev_seq_cursor = nullptr; }
-        if (ctx->dev_decode_in_tok) { crt_raw_device_free(ctx->dev_decode_in_tok); ctx->dev_decode_in_tok = nullptr; }
-        if (ctx->dev_decode_logits) { crt_raw_device_free(ctx->dev_decode_logits); ctx->dev_decode_logits = nullptr; }
-        if (ctx->dev_sampled_tok) { crt_raw_device_free(ctx->dev_sampled_tok); ctx->dev_sampled_tok = nullptr; }
-        if (ctx->dev_hist_buf) { crt_raw_device_free(ctx->dev_hist_buf); ctx->dev_hist_buf = nullptr; }
-        if (ctx->dev_rng_buf) { crt_raw_device_free(ctx->dev_rng_buf); ctx->dev_rng_buf = nullptr; }
-        if (ctx->dev_vocab_mask) { crt_raw_device_free(ctx->dev_vocab_mask); ctx->dev_vocab_mask = nullptr; }
-        ctx->dev_pos_ids_ptr = nullptr;
-        ctx->dev_hist_cap = 0;
-        ctx->dev_vocab_mask_cap = 0;
-#if defined(__CUDACC__)
-        if (ctx->decode_cuda_graph_exec) { cudaGraphExecDestroy(ctx->decode_cuda_graph_exec); ctx->decode_cuda_graph_exec = nullptr; }
-        if (ctx->decode_cuda_graph) { cudaGraphDestroy(ctx->decode_cuda_graph); ctx->decode_cuda_graph = nullptr; }
-#endif
-        ctx->decode_graph_ready = 0;
+        crt_invalidate_decode_graph_locked(ws, ctx, true);
         ctx->decode_graph_disabled = 0;
-        ctx->decode_graph_batch = 0;
         for (auto& sb : ctx->states) {
             ws.persistent_state_dev.erase(sb.data_ptr());
             if (sb.dev_ptr) {
@@ -4203,13 +4358,23 @@ int otplan_hibernate(void* handle) {
                 ctx->slots[(size_t)sb.present_slot].data = &ctx->dummy_word;
             }
         }
-    }
-    for (const void* p : ctx->pinned_ptrs) cuda_unpin_static_tensor(p);
-    ctx->pinned_ptrs.clear();
-    if (ctx->uma_session_pool) {
-        cuda_uma_free(ctx->uma_session_pool);
-        ctx->uma_session_pool = nullptr;
-        ctx->uma_session_pool_active = 0;
+        if (ctx->uma_session_pool) {
+            crt_uma_free_locked(ws, ctx->uma_session_pool);
+            ctx->uma_session_pool = nullptr;
+            ctx->uma_session_pool_active = 0;
+        }
+        if (ctx->counted_active && ctx->shared) {
+            ctx->counted_active = false;
+            if (ctx->shared->active_sessions > 0) ctx->shared->active_sessions -= 1;
+            if (ctx->shared->active_sessions == 0) {
+                crt_shared_unpin_all_locked(ws, *ctx->shared);
+                if (ctx->shared->is_mmapped && ctx->shared->mmap_base && ctx->shared->mmap_size > 0) {
+                    should_madvise_dontneed = true;
+                    madv_base = ctx->shared->mmap_base;
+                    madv_size = ctx->shared->mmap_size;
+                }
+            }
+        }
     }
     for (uint32_t a = 0; a < ctx->num_arena_buffers; ++a) {
         std::vector<uint8_t>().swap(ctx->arena_bufs[a]);
@@ -4220,9 +4385,9 @@ int otplan_hibernate(void* handle) {
     }
     ctx->cur_state_seq = 0;
     ctx->shapes_dirty = 0;
-    if (ctx->is_mmapped && ctx->mmap_base && ctx->mmap_size > 0) {
+    if (should_madvise_dontneed && madv_base && madv_size > 0) {
 #if defined(MADV_DONTNEED)
-        (void)madvise(ctx->mmap_base, ctx->mmap_size, MADV_DONTNEED);
+        (void)madvise(madv_base, madv_size, MADV_DONTNEED);
 #endif
     }
     ctx->is_hibernated = 1;
@@ -4233,54 +4398,103 @@ int otplan_wake(void* handle, int prefetch_weights) {
     auto* ctx = (CudaOTPlanContext*)handle;
     if (!ctx) return 0;
     if (!ctx->is_hibernated) return 1;
-    if (prefetch_weights && ctx->is_mmapped && ctx->mmap_base && ctx->mmap_size > 0) {
+    if (prefetch_weights && ctx->shared && ctx->shared->is_mmapped &&
+        ctx->shared->mmap_base && ctx->shared->mmap_size > 0) {
 #if defined(MADV_WILLNEED)
-        (void)madvise(ctx->mmap_base, ctx->mmap_size, MADV_WILLNEED);
+        (void)madvise(ctx->shared->mmap_base, ctx->shared->mmap_size, MADV_WILLNEED);
 #endif
     }
+    std::vector<std::vector<uint8_t>> new_arenas(ctx->num_arena_buffers);
     for (uint32_t a = 0; a < ctx->num_arena_buffers; ++a) {
         size_t csz = (a < ctx->arena_caps_saved.size() && ctx->arena_caps_saved[a] >= 64U) ? ctx->arena_caps_saved[a] : 64U;
-        ctx->arena_bufs[a].assign(csz, 0);
-        ctx->arena_ptrs_raw[a] = ctx->arena_bufs[a].data();
+        new_arenas[a].assign(csz, 0);
     }
-    for (uint32_t s = 0; s < ctx->num_slots; ++s) {
-        int nd = ctx->init_ndims[s];
-        ctx->slots[s].ndim = nd;
-        ctx->slots[s].size = ctx->init_sizes[s];
-        for (int d = 0; d < nd && d < 8; ++d) {
-            ctx->slots[s].shape[d] = ctx->init_shapes[(size_t)s * 8U + (size_t)d];
-        }
-        if (ctx->slot_kinds[s] == OTPLAN_STORAGE_ARENA_POOL) {
-            int aid = (s < ctx->slot_arena_ids.size()) ? ctx->slot_arena_ids[s] : -1;
-            if (aid >= 0 && (uint32_t)aid < ctx->num_arena_buffers && ctx->slot_caps[s] > 0) {
-                ctx->slots[s].data = ctx->arena_ptrs_raw[(size_t)aid];
-            } else {
-                ctx->slots[s].data = &ctx->dummy_word;
-            }
-        } else if (ctx->slot_kinds[s] == OTPLAN_STORAGE_CONSTANT_BLOB && ctx->slot_caps[s] > 0 &&
-                   ctx->slots[s].data && ctx->slots[s].data != &ctx->dummy_word) {
-            if (cuda_pin_static_tensor(ctx->slots[s].data, ctx->slot_caps[s])) {
-                ctx->pinned_ptrs.push_back(ctx->slots[s].data);
-            }
-        }
+    std::vector<std::vector<uint8_t>> new_state_bufs(ctx->states.size());
+    for (size_t i = 0; i < ctx->states.size(); ++i) {
+        size_t csz = ctx->states[i].cap_bytes > 64U ? ctx->states[i].cap_bytes : 64U;
+        new_state_bufs[i].assign(csz, 0);
     }
+
+    const char* fw = getenv("ONNX_CUDA_SIMULATE_WAKE_ALLOC_FAIL");
+    bool inject_state_fail = (fw && (strcmp(fw, "state") == 0 || strcmp(fw, "1") == 0));
+
     {
         CrtWorkspace& ws = crt_workspace();
         std::lock_guard<std::mutex> lock(ws.mtx);
-        for (auto& sb : ctx->states) {
-            sb.buf.assign(sb.cap_bytes > 64U ? sb.cap_bytes : 64U, 0);
-            ctx->slots[(size_t)sb.past_slot].data = sb.data_ptr();
-            if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ || sb.kind == OTPLAN_STORAGE_PERSISTENT_STATE || sb.kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV) {
-                size_t cap_al = (sb.cap_bytes + 63U) & ~(size_t)63U;
-                sb.dev_ptr = crt_raw_device_alloc(cap_al);
-                if (sb.dev_ptr) {
-#if defined(__CUDACC__)
-                    cudaMemset(sb.dev_ptr, 0, cap_al);
-#else
-                    memset(sb.dev_ptr, 0, cap_al);
-#endif
-                    ws.persistent_state_dev[sb.data_ptr()] = sb.dev_ptr;
+        bool did_pin_family = false;
+        if (ctx->shared && ctx->shared->active_sessions == 0) {
+            if (!crt_shared_pin_all_locked(ws, *ctx->shared, true)) {
+                return 0;
+            }
+            did_pin_family = true;
+        }
+        std::vector<void*> new_dev_ptrs(ctx->states.size(), nullptr);
+        bool state_ok = true;
+        for (size_t i = 0; i < ctx->states.size(); ++i) {
+            const auto& sb = ctx->states[i];
+            if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ ||
+                sb.kind == OTPLAN_STORAGE_PERSISTENT_STATE ||
+                sb.kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV) {
+                if (inject_state_fail && i + 1 == ctx->states.size()) {
+                    state_ok = false;
+                    break;
                 }
+                size_t cap_al = (sb.cap_bytes + 63U) & ~(size_t)63U;
+                void* dp = crt_raw_device_alloc(cap_al);
+                if (!dp) {
+                    state_ok = false;
+                    break;
+                }
+#if defined(__CUDACC__)
+                cudaMemset(dp, 0, cap_al);
+#else
+                memset(dp, 0, cap_al);
+#endif
+                new_dev_ptrs[i] = dp;
+            }
+        }
+        if (state_ok && inject_state_fail && ctx->states.empty()) {
+            state_ok = false;
+        }
+        if (!state_ok) {
+            for (void* dp : new_dev_ptrs) {
+                if (dp) crt_raw_device_free(dp);
+            }
+            if (did_pin_family && ctx->shared) {
+                crt_shared_unpin_all_locked(ws, *ctx->shared);
+            }
+            return 0;
+        }
+
+        // All allocations & pins succeeded: commit atomically.
+        for (uint32_t a = 0; a < ctx->num_arena_buffers; ++a) {
+            ctx->arena_bufs[a].swap(new_arenas[a]);
+            ctx->arena_ptrs_raw[a] = ctx->arena_bufs[a].data();
+        }
+        for (uint32_t s = 0; s < ctx->num_slots; ++s) {
+            int nd = ctx->init_ndims[s];
+            ctx->slots[s].ndim = nd;
+            ctx->slots[s].size = ctx->init_sizes[s];
+            for (int d = 0; d < nd && d < 8; ++d) {
+                ctx->slots[s].shape[d] = ctx->init_shapes[(size_t)s * 8U + (size_t)d];
+            }
+            if (ctx->slot_kinds[s] == OTPLAN_STORAGE_ARENA_POOL) {
+                int aid = (s < ctx->slot_arena_ids.size()) ? ctx->slot_arena_ids[s] : -1;
+                if (aid >= 0 && (uint32_t)aid < ctx->num_arena_buffers && ctx->slot_caps[s] > 0) {
+                    ctx->slots[s].data = ctx->arena_ptrs_raw[(size_t)aid];
+                } else {
+                    ctx->slots[s].data = &ctx->dummy_word;
+                }
+            }
+        }
+        for (size_t i = 0; i < ctx->states.size(); ++i) {
+            auto& sb = ctx->states[i];
+            sb.buf.swap(new_state_bufs[i]);
+            sb.uma_ptr = nullptr;
+            ctx->slots[(size_t)sb.past_slot].data = sb.data_ptr();
+            sb.dev_ptr = new_dev_ptrs[i];
+            if (sb.dev_ptr) {
+                ws.persistent_state_dev[sb.data_ptr()] = sb.dev_ptr;
             }
             if (sb.in_place_alias && sb.present_slot >= 0 && (uint32_t)sb.present_slot < ctx->num_slots) {
                 ctx->slots[(size_t)sb.present_slot].data = sb.data_ptr();
@@ -4296,10 +4510,14 @@ int otplan_wake(void* handle, int prefetch_weights) {
                 ctx->slots[(size_t)ps].size = ctx->init_sizes[(size_t)ps];
             }
         }
+        ctx->cur_state_seq = 0;
+        ctx->shapes_dirty = 0;
+        ctx->is_hibernated = 0;
+        if (ctx->shared && !ctx->counted_active) {
+            ctx->shared->active_sessions += 1;
+            ctx->counted_active = true;
+        }
     }
-    ctx->cur_state_seq = 0;
-    ctx->shapes_dirty = 0;
-    ctx->is_hibernated = 0;
     crt_prof_refresh_cuda_session_peak();
     return 1;
 }

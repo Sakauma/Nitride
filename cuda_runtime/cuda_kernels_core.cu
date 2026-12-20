@@ -146,6 +146,97 @@ void crt_uma_unregister_locked(CrtWorkspace& ws, const void* host_ptr) {
     }
 }
 
+void crt_uma_free_locked(CrtWorkspace& ws, void* host_ptr) {
+    if (!host_ptr) return;
+    for (size_t i = 0; i < ws.uma_ranges.size(); ++i) {
+        if (ws.uma_ranges[i].host_ptr == host_ptr && ws.uma_ranges[i].owned) {
+#if defined(__CUDACC__)
+            if (ws.uma_ranges[i].registered_cuda) cudaFreeHost(host_ptr);
+            else cudaFree(host_ptr);
+#else
+            ws.live_sim_ptrs.erase(ws.uma_ranges[i].dev_ptr);
+            free(host_ptr);
+#endif
+            ws.uma_ranges.erase(ws.uma_ranges.begin() + (ptrdiff_t)i);
+            return;
+        }
+    }
+}
+
+static void crt_clear_unprotected_static_cache_locked(CrtWorkspace& ws) {
+    for (auto it = ws.static_cache.begin(); it != ws.static_cache.end(); ) {
+        if (it->second.protected_refs > 0) {
+            ++it;
+            continue;
+        }
+        if (it->second.is_uma_alias) {
+            if (it->second.owns_uma_reg) crt_uma_unregister_locked(ws, it->first);
+        } else {
+            crt_raw_device_free(it->second.dev_ptr);
+        }
+        it = ws.static_cache.erase(it);
+    }
+}
+
+int crt_pin_static_tensor_locked(CrtWorkspace& ws, const void* host_ptr, size_t nbytes, bool add_protected_ref) {
+    if (!host_ptr) return 0;
+    crt_ensure_uma_probed(ws);
+    auto it = ws.static_cache.find(host_ptr);
+    if (it != ws.static_cache.end() && it->second.nbytes >= nbytes) {
+        if (add_protected_ref) it->second.protected_refs += 1;
+        return 1;
+    }
+    if (it != ws.static_cache.end()) {
+        if (it->second.protected_refs > 0) return 0;
+        if (it->second.is_uma_alias) {
+            if (it->second.owns_uma_reg) crt_uma_unregister_locked(ws, host_ptr);
+        } else {
+            crt_raw_device_free(it->second.dev_ptr);
+        }
+        ws.static_cache.erase(it);
+    }
+    if (ws.uma_zero_copy && nbytes > 0) {
+        bool owns_reg = false;
+        void* uma_dp = crt_resolve_uma_dev_ptr(ws, host_ptr, nbytes, false);
+        if (!uma_dp && crt_uma_register_locked(ws, host_ptr, nbytes)) {
+            uma_dp = crt_resolve_uma_dev_ptr(ws, host_ptr, nbytes, false);
+            if (uma_dp) owns_reg = true;
+        }
+        if (uma_dp) {
+            ws.static_cache[host_ptr] = CrtStaticEntry{uma_dp, nbytes, true, owns_reg, add_protected_ref ? 1U : 0U};
+            ws.uma_zero_copy_hits += 1;
+            return 1;
+        }
+    }
+    void* dev = crt_raw_device_alloc(nbytes);
+    if (!dev) return 0;
+    if (!crt_raw_h2d(dev, host_ptr, nbytes)) {
+        crt_raw_device_free(dev);
+        return 0;
+    }
+#if defined(__CUDACC__)
+    if (ws.stream_ready) cudaStreamSynchronize(ws.stream);
+#endif
+    ws.static_cache[host_ptr] = CrtStaticEntry{dev, nbytes, false, false, add_protected_ref ? 1U : 0U};
+    return 1;
+}
+
+void crt_unpin_static_tensor_locked(CrtWorkspace& ws, const void* host_ptr, bool release_protected_ref) {
+    if (!host_ptr) return;
+    auto it = ws.static_cache.find(host_ptr);
+    if (it == ws.static_cache.end()) return;
+    if (release_protected_ref && it->second.protected_refs > 0) {
+        it->second.protected_refs -= 1;
+    }
+    if (it->second.protected_refs > 0) return;
+    if (it->second.is_uma_alias) {
+        if (it->second.owns_uma_reg) crt_uma_unregister_locked(ws, host_ptr);
+    } else {
+        crt_raw_device_free(it->second.dev_ptr);
+    }
+    ws.static_cache.erase(it);
+}
+
 void* crt_raw_device_alloc(size_t nbytes) {
     size_t actual = nbytes > 0 ? nbytes : 16;
 #if defined(__CUDACC__)
@@ -403,19 +494,7 @@ void cuda_uma_free(void* host_ptr) {
     if (!host_ptr) return;
     CrtWorkspace& ws = crt_workspace();
     std::lock_guard<std::mutex> lock(ws.mtx);
-    for (size_t i = 0; i < ws.uma_ranges.size(); ++i) {
-        if (ws.uma_ranges[i].host_ptr == host_ptr && ws.uma_ranges[i].owned) {
-#if defined(__CUDACC__)
-            if (ws.uma_ranges[i].registered_cuda) cudaFreeHost(host_ptr);
-            else cudaFree(host_ptr);
-#else
-            ws.live_sim_ptrs.erase(ws.uma_ranges[i].dev_ptr);
-            free(host_ptr);
-#endif
-            ws.uma_ranges.erase(ws.uma_ranges.begin() + (ptrdiff_t)i);
-            return;
-        }
-    }
+    crt_uma_free_locked(ws, host_ptr);
 }
 
 int cuda_uma_register_host(const void* host_ptr, size_t nbytes) {
@@ -468,19 +547,15 @@ void cuda_backend_synchronize(void) {
 void cuda_clear_static_cache(void) {
     CrtWorkspace& ws = crt_workspace();
     std::lock_guard<std::mutex> lock(ws.mtx);
-    for (auto& kv : ws.static_cache) {
-        if (kv.second.is_uma_alias) {
-            crt_uma_unregister_locked(ws, kv.first);
-        } else {
-            crt_raw_device_free(kv.second.dev_ptr);
-        }
-    }
-    ws.static_cache.clear();
+    crt_clear_unprotected_static_cache_locked(ws);
 }
 
 void cuda_backend_reset_pool(void) {
     CrtWorkspace& ws = crt_workspace();
     std::lock_guard<std::mutex> lock(ws.mtx);
+#if defined(__CUDACC__)
+    if (ws.stream_ready) cudaStreamSynchronize(ws.stream);
+#endif
     for (int i = 0; i < CUDA_RT_SCRATCH_SLOTS; ++i) {
         if (ws.scratch_ptrs[i]) {
             crt_raw_device_free(ws.scratch_ptrs[i]);
@@ -496,64 +571,22 @@ void cuda_backend_reset_pool(void) {
     ws.arena_ptrs.clear();
     ws.arena_caps.clear();
     ws.resident_dev_ptrs.clear();
-    for (auto& kv : ws.static_cache) {
-        if (kv.second.is_uma_alias) {
-            crt_uma_unregister_locked(ws, kv.first);
-        } else {
-            crt_raw_device_free(kv.second.dev_ptr);
-        }
-    }
-    ws.static_cache.clear();
+    ws.pool_epoch += 1;
+    crt_clear_unprotected_static_cache_locked(ws);
 }
 
 int cuda_pin_static_tensor(const void* host_ptr, size_t nbytes) {
     if (!host_ptr) return 0;
     CrtWorkspace& ws = crt_workspace();
     std::lock_guard<std::mutex> lock(ws.mtx);
-    crt_ensure_uma_probed(ws);
-    auto it = ws.static_cache.find(host_ptr);
-    if (it != ws.static_cache.end() && it->second.nbytes >= nbytes) {
-        return 1;
-    }
-    if (it != ws.static_cache.end()) {
-        if (it->second.is_uma_alias) crt_uma_unregister_locked(ws, host_ptr);
-        else crt_raw_device_free(it->second.dev_ptr);
-        ws.static_cache.erase(it);
-    }
-    if (ws.uma_zero_copy && nbytes > 0) {
-        void* uma_dp = crt_resolve_uma_dev_ptr(ws, host_ptr, nbytes, false);
-        if (!uma_dp && crt_uma_register_locked(ws, host_ptr, nbytes)) {
-            uma_dp = crt_resolve_uma_dev_ptr(ws, host_ptr, nbytes, false);
-        }
-        if (uma_dp) {
-            ws.static_cache[host_ptr] = CrtStaticEntry{uma_dp, nbytes, true};
-            ws.uma_zero_copy_hits += 1;
-            return 1;
-        }
-    }
-    void* dev = crt_raw_device_alloc(nbytes);
-    if (!dev) return 0;
-    if (!crt_raw_h2d(dev, host_ptr, nbytes)) {
-        crt_raw_device_free(dev);
-        return 0;
-    }
-#if defined(__CUDACC__)
-    if (ws.stream_ready) cudaStreamSynchronize(ws.stream);
-#endif
-    ws.static_cache[host_ptr] = CrtStaticEntry{dev, nbytes, false};
-    return 1;
+    return crt_pin_static_tensor_locked(ws, host_ptr, nbytes, false);
 }
 
 void cuda_unpin_static_tensor(const void* host_ptr) {
     if (!host_ptr) return;
     CrtWorkspace& ws = crt_workspace();
     std::lock_guard<std::mutex> lock(ws.mtx);
-    auto it = ws.static_cache.find(host_ptr);
-    if (it != ws.static_cache.end()) {
-        if (it->second.is_uma_alias) crt_uma_unregister_locked(ws, host_ptr);
-        else crt_raw_device_free(it->second.dev_ptr);
-        ws.static_cache.erase(it);
-    }
+    crt_unpin_static_tensor_locked(ws, host_ptr, false);
 }
 
 size_t cuda_backend_cached_weight_count(void) {
