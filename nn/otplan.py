@@ -404,6 +404,9 @@ def _configure_otplan_c_abi(lib):
     if hasattr(lib, "otplan_cuda_graph_launches"):
         lib.otplan_cuda_graph_launches.argtypes = [ctypes.c_void_p]
         lib.otplan_cuda_graph_launches.restype = ctypes.c_int
+    if hasattr(lib, "otplan_cuda_graph_captures"):
+        lib.otplan_cuda_graph_captures.argtypes = [ctypes.c_void_p]
+        lib.otplan_cuda_graph_captures.restype = ctypes.c_int
     if hasattr(lib, "otplan_step_decode_sample"):
         lib.otplan_step_decode_sample.argtypes = [
             ctypes.c_void_p,

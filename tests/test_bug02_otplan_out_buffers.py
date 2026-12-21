@@ -966,6 +966,10 @@ def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path
     # 1. Standard 3D [1, 1, V] prefill -> decode (initial build + reuse) with sentinel + copy-size checks
     with OTPlanSession(p_std, device="cpu") as s_cpu, OTPlanSession(p_std, device="cuda") as s_cu:
         assert s_cu.kv_inplace_active is True
+        captures_fn = getattr(s_cu._lib, "otplan_cuda_graph_captures", None)
+        if captures_fn is not None:
+            assert captures_fn.argtypes == [ctypes.c_void_p]
+            assert captures_fn.restype is ctypes.c_int
         prefill = np.array([[1, 3, 5, 7]], dtype=np.int64)
         ref_pre = s_cpu.run(prefill).data
         bak_p, view_p, pad_p, cnt_p = _make_guarded_buffer((1, 4, 16), np.float32)
