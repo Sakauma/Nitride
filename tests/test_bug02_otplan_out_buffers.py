@@ -959,6 +959,8 @@ def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path
         _assert_guards_intact(bak_p, pad_p, cnt_p)
         np.testing.assert_allclose(got_pre, ref_pre, rtol=1e-4, atol=1e-4)
         assert s_cu.state_seq_len == 4
+        assert s_cu.cuda_graph_captured is False
+        assert s_cu.cuda_graph_captures == 0
         assert s_cu.cuda_graph_launches == 0
 
         # Decode step 1 (initial build) & step 2 (reuse)
@@ -971,11 +973,9 @@ def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path
             d2h_b = _cuda_d2h_bytes(s_cu)
             assert got_tok is view_d
             _assert_guards_intact(bak_d, pad_d, cnt_d)
-            if nn.cuda_is_simulated():
-                assert s_cu.cuda_graph_captured is True
-                assert s_cu.cuda_graph_launches == step_idx
-            elif s_cu.cuda_graph_captured:
-                assert s_cu.cuda_graph_launches == step_idx
+            assert s_cu.cuda_graph_captured is True
+            assert s_cu.cuda_graph_captures == 1
+            assert s_cu.cuda_graph_launches == step_idx
             assert d2h_b == view_d.nbytes
             assert s_cu.state_seq_len == 4 + step_idx
             np.testing.assert_allclose(got_tok, ref_tok, rtol=1e-4, atol=1e-4)
@@ -1060,6 +1060,9 @@ def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path
         assert got1.data is view1
         assert got1.data.shape == (1, 1, 1, 2)
         _assert_guards_intact(bak1, pad1, cnt1)
+        assert s_cu.cuda_graph_captured is True
+        assert s_cu.cuda_graph_captures == 1
+        assert s_cu.cuda_graph_launches == 1
         assert d2h1 == view1.nbytes
         launches_after_b = s_cu.cuda_graph_launches
         np.testing.assert_allclose(got1.data, ref1, rtol=1e-4, atol=1e-4)
@@ -1076,6 +1079,7 @@ def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path
         assert got2.data.shape == (1, 1, 1, 3)
         _assert_guards_intact(bak2, pad2, cnt2)
         assert s_cu.cuda_graph_launches == launches_after_b  # did NOT launch mismatched cached graph!
+        assert s_cu.cuda_graph_captures == 1
         assert d2h2 == view2.nbytes
         np.testing.assert_allclose(got2.data, ref2, rtol=1e-4, atol=1e-4)
 
@@ -1119,3 +1123,84 @@ def test_kv_state_capacity_rejects_before_write_and_preserves_history(tmp_path):
             with pytest.raises(RuntimeError, match="shape propagation failed"):
                 sess.run(x1, x1, x1)
             assert sess.state_seq_len == 6
+
+
+def test_cuda_decode_graph_replay_scratch_expansion_and_reset_rebuild(tmp_path):
+    if not cuda_is_available():
+        pytest.skip("CUDA backend unavailable")
+
+    p = _export_kv_lm_plan(tmp_path / "kv_graph_epoch.otplan", max_seq=64)
+    is_sim = nn.cuda_is_simulated()
+    with OTPlanSession(p, device="cpu") as s_cpu, OTPlanSession(p, device="cuda") as s_cu:
+        assert s_cu.kv_inplace_active is True
+
+        prefill = np.array([[1, 3, 5, 7]], dtype=np.int64)
+        ref_pre = s_cpu.run(prefill).data
+        got_pre = s_cu.run(prefill).data
+        np.testing.assert_allclose(got_pre, ref_pre, rtol=1e-4, atol=1e-4)
+        assert s_cu.state_seq_len == 4
+        assert s_cu.cuda_graph_captured is False
+        assert s_cu.cuda_graph_captures == 0
+        assert s_cu.cuda_graph_launches == 0
+
+        # prefill -> first real capture -> replay reuse
+        for step_idx, tok_val in enumerate((9, 11), start=1):
+            tok = np.array([[tok_val]], dtype=np.int64)
+            ref = s_cpu.run(tok).data
+            guarded = np.full((1, 1, 16), -333.0, dtype=np.float32)
+            cuda_reset_stats()
+            got = s_cu.run(tok, out_buffers=guarded).data
+            d2h_b = _cuda_d2h_bytes(s_cu)
+            assert got is guarded
+            assert s_cu.cuda_graph_captured is True
+            assert s_cu.cuda_graph_captures == 1
+            assert s_cu.cuda_graph_launches == step_idx
+            assert s_cu.state_seq_len == 4 + step_idx
+            assert d2h_b == guarded.nbytes
+            np.testing.assert_allclose(got, ref, rtol=1e-4, atol=1e-4)
+
+        # B: another CUDA op expands shared scratch slot 10 (batch*128*32*2*4 reservation).
+        prev_dev = nn.get_default_device()
+        try:
+            nn.set_default_device("cuda")
+            q = Tensor(1, 512, 1, 4, dtype="float32", data=np.ones((1, 512, 1, 4), dtype=np.float32))
+            k = Tensor(1, 1, 1024, 4, dtype="float32", data=np.ones((1, 1, 1024, 4), dtype=np.float32))
+            v = Tensor(1, 1, 1024, 4, dtype="float32", data=np.ones((1, 1, 1024, 4), dtype=np.float32))
+            b_op = FlashAttention(["q", "k", "v"], ["y"], q_num_heads=512, kv_num_heads=1, scale=1.0, dtype="float32")
+            b_out = b_op.forward(q, k, v)["tensor"]
+            assert tuple(b_out.size) == (1, 512, 1, 4)
+        finally:
+            nn.set_default_device(prev_dev)
+        assert s_cu.cuda_graph_captures == 1
+
+        # A again after B expansion: stale scratch graph must invalidate and recapture.
+        tok3 = np.array([[13]], dtype=np.int64)
+        ref3 = s_cpu.run(tok3).data
+        guarded3 = np.full((1, 1, 16), -334.0, dtype=np.float32)
+        cuda_reset_stats()
+        got3 = s_cu.run(tok3, out_buffers=guarded3).data
+        d2h3 = _cuda_d2h_bytes(s_cu)
+        assert got3 is guarded3
+        assert s_cu.cuda_graph_captured is True
+        # Host-sim FlashAttention does not allocate CUDA split-k scratch.
+        assert s_cu.cuda_graph_captures == (1 if is_sim else 2)
+        assert s_cu.cuda_graph_launches == 3
+        assert s_cu.state_seq_len == 7
+        assert d2h3 == guarded3.nbytes
+        np.testing.assert_allclose(got3, ref3, rtol=1e-4, atol=1e-4)
+
+        # Reset pool frees scratch and bumps epoch -> invalidate and rebuild.
+        s_cu._lib.cuda_backend_reset_pool()
+        tok4 = np.array([[15]], dtype=np.int64)
+        ref4 = s_cpu.run(tok4).data
+        guarded4 = np.full((1, 1, 16), -335.0, dtype=np.float32)
+        cuda_reset_stats()
+        got4 = s_cu.run(tok4, out_buffers=guarded4).data
+        d2h4 = _cuda_d2h_bytes(s_cu)
+        assert got4 is guarded4
+        assert s_cu.cuda_graph_captured is True
+        assert s_cu.cuda_graph_captures == (2 if is_sim else 3)
+        assert s_cu.cuda_graph_launches == 4
+        assert s_cu.state_seq_len == 8
+        assert d2h4 == guarded4.nbytes
+        np.testing.assert_allclose(got4, ref4, rtol=1e-4, atol=1e-4)

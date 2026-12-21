@@ -316,6 +316,7 @@ void* crt_acquire_scratch(int slot, size_t nbytes) {
         crt_raw_device_free(ws.scratch_ptrs[slot]);
         ws.scratch_ptrs[slot] = nullptr;
         ws.scratch_caps[slot] = 0;
+        ws.pool_epoch += 1;
     }
     size_t alloc_sz = (req + 255ULL) & ~255ULL;
     void* ptr = crt_raw_device_alloc(alloc_sz);
@@ -387,7 +388,15 @@ void crt_download_output(Tensor* t, const void* dev_ptr) {
     CrtWorkspace& ws = crt_workspace();
     if (t->data == dev_ptr || ws.resident_dev_ptrs.find(t->data) != ws.resident_dev_ptrs.end()) {
 #if defined(__CUDACC__)
-        if (t->data == dev_ptr && ws.stream_ready) cudaStreamSynchronize(ws.stream);
+        if (t->data == dev_ptr && ws.stream_ready) {
+            cudaStreamCaptureStatus cap_status = cudaStreamCaptureStatusNone;
+            cudaError_t cap_err = cudaStreamIsCapturing(ws.stream, &cap_status);
+            if (cap_err != cudaSuccess) {
+                (void)cudaGetLastError();
+            } else if (cap_status == cudaStreamCaptureStatusNone) {
+                cudaStreamSynchronize(ws.stream);
+            }
+        }
 #endif
         return;
     }

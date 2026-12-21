@@ -1087,26 +1087,26 @@ def test_bug04c_cuda_cache_clear_reset_pool_decode_replay_and_uma_subslot_safety
 
         np.testing.assert_allclose(sess.run_dynamic(prefill).data, ref_pre, rtol=1e-5, atol=1e-5)
         np.testing.assert_allclose(sess.run_dynamic(dec1).data, ref_d1, rtol=1e-5, atol=1e-5)
-        is_sim = nn.cuda_is_simulated()
-        if is_sim:
-            assert sess.cuda_graph_captured is True
-            assert sess.cuda_graph_launches == 1
+        assert sess.cuda_graph_captured is True
+        assert sess.cuda_graph_captures == 1
+        assert sess.cuda_graph_launches == 1
 
         # Clear static cache: drops ONLY unprotected public pin, preserves family pins & decode graph!
         raw.cuda_clear_static_cache()
         assert int(raw.cuda_backend_cached_weight_count()) == fam_cnt
         np.testing.assert_allclose(sess.run_dynamic(dec2).data, ref_d2, rtol=1e-5, atol=1e-5)
-        if is_sim:
-            assert sess.cuda_graph_launches == 2
+        assert sess.cuda_graph_captured is True
+        assert sess.cuda_graph_captures == 1
+        assert sess.cuda_graph_launches == 2
 
         # Reset entire pool: frees scratch_ptrs & bumps pool_epoch, preserves family pins,
         # and next decode step cleanly invalidates & rebuilds the decode graph with exact parity!
         raw.cuda_backend_reset_pool()
         assert int(raw.cuda_backend_cached_weight_count()) == fam_cnt
         np.testing.assert_allclose(sess.run_dynamic(dec3).data, ref_d3, rtol=1e-5, atol=1e-5)
-        if is_sim:
-            assert sess.cuda_graph_captured is True
-            assert sess.cuda_graph_launches == 3
+        assert sess.cuda_graph_captured is True
+        assert sess.cuda_graph_captures == 2
+        assert sess.cuda_graph_launches == 3
 
         sess.close()
         assert int(raw.cuda_backend_cached_weight_count()) == 0

@@ -738,6 +738,12 @@ class OTPlanSession:
         return int(self._lib.otplan_cuda_graph_launches(self._handle))
 
     @property
+    def cuda_graph_captures(self) -> int:
+        if not self._handle or not hasattr(self._lib, "otplan_cuda_graph_captures"):
+            return 0
+        return int(self._lib.otplan_cuda_graph_captures(self._handle))
+
+    @property
     def kv_bytes_per_token(self) -> int:
         if not self._handle or not hasattr(self._lib, "otplan_kv_bytes_per_token"):
             return 0

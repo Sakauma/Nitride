@@ -3005,6 +3005,10 @@ static int crt_try_setup_decode_graph(
             ctx->decode_graph_disabled = 1;
             return 0;
         }
+        {
+            std::lock_guard<std::mutex> lock(ws.mtx);
+            ctx->decode_graph_pool_epoch = ws.pool_epoch;
+        }
     }
 #endif
     ctx->decode_graph_batch = batch_size;
@@ -3139,6 +3143,10 @@ int otplan_cuda_graph_captured(const void* handle) {
 
 int otplan_cuda_graph_launches(const void* handle) {
     return handle ? ((const CudaOTPlanContext*)handle)->cuda_graph_launches : 0;
+}
+
+int otplan_cuda_graph_captures(const void* handle) {
+    return handle ? ((const CudaOTPlanContext*)handle)->cuda_graph_captures : 0;
 }
 
 int otplan_set_state_seq_len(void* handle, int new_seq_len) {

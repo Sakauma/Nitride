@@ -156,6 +156,13 @@ static inline Tensor* crt_gslot(std::vector<Tensor>& slots, int idx) {
     return (idx >= 0 && idx < (int)slots.size()) ? &slots[(size_t)idx] : nullptr;
 }
 
+#if defined(__CUDACC__)
+static inline bool crt_graph_stream_capturing(cudaStream_t st) {
+    cudaStreamCaptureStatus cap_status = cudaStreamCaptureStatusNone;
+    return cudaStreamIsCapturing(st, &cap_status) == cudaSuccess && cap_status != cudaStreamCaptureStatusNone;
+}
+#endif
+
 int crt_dispatch_graph_steps(std::vector<Tensor>& dev_slots, const GraphExecStep* steps, int num_steps) {
     int ok = 1;
     const int do_prof = crt_profiler_is_enabled();
@@ -165,7 +172,7 @@ int crt_dispatch_graph_steps(std::vector<Tensor>& dev_slots, const GraphExecStep
         if (do_prof) {
 #if defined(__CUDACC__)
             CrtWorkspace& pws = crt_workspace();
-            if (pws.stream_ready) cudaStreamSynchronize(pws.stream);
+            if (pws.stream_ready && !crt_graph_stream_capturing(pws.stream)) cudaStreamSynchronize(pws.stream);
 #endif
             t0_ns = crt_prof_now_ns();
         }
@@ -559,7 +566,7 @@ int crt_dispatch_graph_steps(std::vector<Tensor>& dev_slots, const GraphExecStep
         if (do_prof) {
 #if defined(__CUDACC__)
             CrtWorkspace& pws = crt_workspace();
-            if (pws.stream_ready) cudaStreamSynchronize(pws.stream);
+            if (pws.stream_ready && !crt_graph_stream_capturing(pws.stream)) cudaStreamSynchronize(pws.stream);
 #endif
             crt_prof_record_op(st->opcode, crt_prof_now_ns() - t0_ns);
         }
