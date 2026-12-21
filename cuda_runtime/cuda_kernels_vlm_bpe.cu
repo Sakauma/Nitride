@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <omp.h>
 #include <vector>
 #include "cuda_runtime_internal.cuh"
 #include "../tensor_ops/internal/otbpe_format.h"

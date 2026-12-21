@@ -53,7 +53,18 @@ $(TARGET): $(SRCS) $(HEADERS)
 		probe_dir="$$(mktemp -d)"; \
 		trap 'rm -rf "$$probe_dir"' EXIT; \
 		printf '%s\n' \
+			'#include <omp.h>' \
+			'int main(void) { return omp_get_max_threads() > 0 ? 0 : 1; }' > "$$probe_dir/deps.c"; \
+		if ! $(CC) $(CFLAGS) -c "$$probe_dir/deps.c" -o "$$probe_dir/deps.o" >/dev/null 2>"$$probe_dir/deps.err"; then \
+			dep_err="$$(grep -m1 -E 'fatal error:|error:' "$$probe_dir/deps.err" 2>/dev/null || head -n 1 "$$probe_dir/deps.err" 2>/dev/null || true)"; \
+			echo "ERROR: compiler $(CC) cannot build required C backend dependencies (<omp.h>): $${dep_err:-compile failed}" >&2; \
+			rm -rf "$$probe_dir"; \
+			trap - EXIT; \
+			exit 2; \
+		fi; \
+		printf '%s\n' \
 			'#include <stddef.h>' \
+			'#include <omp.h>' \
 			'#if !defined(__GNUC__) || defined(__clang__) || !defined(__x86_64__) || defined(__SANITIZE_ADDRESS__)' \
 			'#error "target_clones x86_64 GCC multiversioning not applicable"' \
 			'#endif' \
@@ -65,6 +76,7 @@ $(TARGET): $(SRCS) $(HEADERS)
 			'}' \
 			'float orinflow_tc_probe_entry(const float* a, size_t n);' \
 			'float orinflow_tc_probe_entry(const float* a, size_t n) {' \
+			'    if (omp_get_max_threads() < 1) return -1.0f;' \
 			'    return orinflow_tc_probe_sum(a, n);' \
 			'}' > "$$probe_dir/probe.c"; \
 		if $(CC) $(CFLAGS) -o "$$probe_dir/probe.so" "$$probe_dir/probe.c" $(LDFLAGS) >/dev/null 2>"$$probe_dir/probe.err"; then \

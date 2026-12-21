@@ -38,6 +38,7 @@ def _independent_target_clones_probe(cc_path: str) -> bool:
         probe_c.write_text(
             """
 #include <stddef.h>
+#include <omp.h>
 #if !defined(__GNUC__) || defined(__clang__) || !defined(__x86_64__) || defined(__SANITIZE_ADDRESS__)
 #error "unsupported"
 #endif
@@ -48,7 +49,7 @@ static float probe_sum(const float* a, size_t n) {
     return s;
 }
 float probe_entry(const float* a, size_t n) {
-    return probe_sum(a, n);
+    return omp_get_max_threads() > 0 ? probe_sum(a, n) : -1.0f;
 }
 """,
             encoding="utf-8",
@@ -79,6 +80,23 @@ float probe_entry(const float* a, size_t n) {
         lib.probe_entry.restype = ctypes.c_float
         arr = (ctypes.c_float * 4)(1.0, 2.0, 3.0, 4.0)
         return abs(float(lib.probe_entry(arr, 4)) - 10.0) <= 1e-5
+
+
+def _check_required_omp_header(cc_path: str) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        probe_c = td_path / "deps.c"
+        probe_o = td_path / "deps.o"
+        probe_c.write_text(
+            '#include <omp.h>\nint main(void) { return omp_get_max_threads() > 0 ? 0 : 1; }\n',
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [cc_path, "-O3", "-fno-math-errno", "-fPIC", "-fopenmp", "-c", str(probe_c), "-o", str(probe_o)],
+            capture_output=True,
+            text=True,
+        )
+        return res.returncode == 0, res.stderr
 
 
 def _write_mini_source(path: Path) -> None:
@@ -204,8 +222,17 @@ def test_direct_compile_bypassing_make_uses_generic_o3_path(tmp_path):
 def test_makefile_probe_matches_installed_compilers_and_preserves_o3(tmp_path):
     compilers = _installed_c_compilers()
     assert compilers, "expected at least one C compiler"
+    checked = 0
 
     for name, cc_path in compilers:
+        has_omp, omp_err = _check_required_omp_header(cc_path)
+        if not has_omp:
+            missing_header = "omp.h" in omp_err and (
+                "not found" in omp_err.lower() or "no such file" in omp_err.lower()
+            )
+            assert missing_header, f"{name} failed required OpenMP header probe unexpectedly:\n{omp_err}"
+            print(f"SKIP {name}: missing required OpenMP header (environment dependency, not project failure)")
+            continue
         work = tmp_path / f"build_{name}"
         work.mkdir()
         mini_c = work / "mini.c"
@@ -251,6 +278,8 @@ def test_makefile_probe_matches_installed_compilers_and_preserves_o3(tmp_path):
 
         got = _call_mini_entry(target_so)
         assert abs(got - 10.0) <= 1e-5, f"{name} returned {got}"
+        checked += 1
+    assert checked >= 1, "no compiler with required OpenMP header was available for Makefile probe checks"
 
 
 @pytest.mark.skipif(not IS_X86_64_LINUX, reason="x86_64 Linux toolchain check")

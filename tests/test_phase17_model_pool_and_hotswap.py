@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -40,6 +41,20 @@ def _clean_compiler_env() -> dict:
     env = dict(os.environ)
     for k in ("LD_PRELOAD", "ASAN_OPTIONS", "UBSAN_OPTIONS", "TENSOR_OPS_LIB"):
         env.pop(k, None)
+    if not env.get("CXX"):
+        for candidate in ("g++", "g++-14", "g++-13", "g++-12", "g++-11", "g++-10", "clang++"):
+            exe = shutil.which(candidate)
+            if not exe:
+                continue
+            probe = subprocess.run(
+                [exe, "-std=c++20", "-x", "c++", "-", "-fsyntax-only"],
+                input="int main() { return 0; }\n",
+                text=True,
+                capture_output=True,
+            )
+            if probe.returncode == 0:
+                env["CXX"] = candidate
+                break
     return env
 
 

@@ -605,3 +605,11 @@ def test_awq_activation_aware_calibration_beats_rtn_and_absorbs_rmsnorm(tmp_path
     with OTPlanSession(awq_plan) as sess:
         y_ot = sess.run(sample_x.data).data
     np.testing.assert_allclose(y_ot, awq_g.forward(sample_x).data, rtol=1e-5, atol=1e-5)
+
+
+def test_cuda_vlm_bpe_includes_omp_before_extern_c_boundary():
+    source = (REPO_ROOT / "cuda_runtime" / "cuda_kernels_vlm_bpe.cu").read_text(encoding="utf-8")
+    omp_include = source.index("#include <omp.h>")
+    extern_c = source.index('extern "C" {')
+    embedded_c = source.index('#include "../tensor_ops/tensor_ops_bpe.c"')
+    assert omp_include < extern_c < embedded_c
