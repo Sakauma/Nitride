@@ -1629,6 +1629,7 @@ static inline bool crt_otplan_slot_is_direct_output(const CudaOTPlanContext* ctx
 static void crt_otplan_commit_states(CudaOTPlanContext* ctx) {
     if (!ctx || ctx->states.empty()) return;
     int updated_seq = -1;
+    bool has_kv_seq = false;
     for (auto& sb : ctx->states) {
         int ps = sb.past_slot;
         int ns = sb.present_slot;
@@ -1659,6 +1660,7 @@ static void crt_otplan_commit_states(CudaOTPlanContext* ctx) {
                 }
             }
         } else if (sb.kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) {
+            has_kv_seq = true;
             if (ns >= 0 && (uint32_t)ns < ctx->num_slots && ctx->slots[(size_t)ns].ndim == 4) {
                 int new_seq = ctx->slots[(size_t)ns].shape[2];
                 size_t nb = ctx->slots[(size_t)ns].size * otplan_dt_itemsize(ctx->slots[(size_t)ns].dtype);
@@ -1689,7 +1691,7 @@ static void crt_otplan_commit_states(CudaOTPlanContext* ctx) {
     }
     if (updated_seq >= 0) {
         ctx->cur_state_seq = updated_seq;
-    } else if (ctx->num_inputs > 0) {
+    } else if (!has_kv_seq && ctx->num_inputs > 0) {
         int s0 = ctx->input_slots[0];
         if (ctx->slots[(size_t)s0].ndim >= 2) ctx->cur_state_seq += ctx->slots[(size_t)s0].shape[1];
     }
@@ -2435,7 +2437,9 @@ int otplan_execute_dynamic(
     std::vector<OTPlanProbeStateDesc> st_descs(ctx->states.size());
     for (size_t i = 0; i < ctx->states.size(); ++i) {
         st_descs[i].past_slot = ctx->states[i].past_slot;
+        st_descs[i].present_slot = ctx->states[i].present_slot;
         st_descs[i].kind = ctx->states[i].kind;
+        st_descs[i].max_seq_len = ctx->states[i].max_seq_len;
         st_descs[i].cap_bytes = ctx->states[i].cap_bytes;
     }
     OTPlanProbedOutSpec first_out_spec{};

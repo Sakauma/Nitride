@@ -9,7 +9,9 @@
 
 typedef struct {
     int past_slot;
+    int present_slot;
     int kind;
+    int max_seq_len;
     size_t cap_bytes;
 } OTPlanProbeStateDesc;
 
@@ -27,6 +29,70 @@ static inline int otplan_ptr_ranges_overlap(const void* a, size_t na, const void
     uintptr_t a1 = (a0 <= UINTPTR_MAX - na) ? (a0 + na) : UINTPTR_MAX;
     uintptr_t b1 = (b0 <= UINTPTR_MAX - nb) ? (b0 + nb) : UINTPTR_MAX;
     return (a0 < b1 && b0 < a1) ? 1 : 0;
+}
+
+static inline int otplan_probe_slot_nbytes(const Tensor* t, size_t* out_nbytes) {
+    if (!t || !out_nbytes) return 0;
+    if (t->ndim < 0 || t->ndim > 8) return 0;
+    size_t count = 1;
+    if (t->ndim > 0) {
+        if (!t->shape) return 0;
+        for (int d = 0; d < t->ndim; ++d) {
+            int dim = t->shape[d];
+            if (dim < 0) return 0;
+            if (dim > 0 && count > SIZE_MAX / (size_t)dim) return 0;
+            count *= (size_t)dim;
+        }
+    }
+    size_t item_b = otplan_dt_itemsize(t->dtype);
+    if (item_b > 0 && count > SIZE_MAX / item_b) return 0;
+    *out_nbytes = count * item_b;
+    return 1;
+}
+
+static inline int otplan_validate_probed_state_groups(
+    const Tensor* tmp_slots,
+    const int* init_ndims,
+    const int* init_shapes,
+    uint32_t num_slots,
+    uint32_t num_states,
+    const OTPlanProbeStateDesc* states,
+    int eff_cur_state_seq
+) {
+    if (num_states > 0 && !states) return 0;
+    for (uint32_t i = 0; i < num_states; ++i) {
+        int ps = states[i].past_slot;
+        if (ps < 0 || (uint32_t)ps >= num_slots) return 0;
+        const Tensor* past = &tmp_slots[ps];
+        size_t past_nb = 0;
+        if (!otplan_probe_slot_nbytes(past, &past_nb) || past_nb > states[i].cap_bytes) return 0;
+
+        int ns = states[i].present_slot;
+        if (ns < -1 || ns >= (int)num_slots) return 0;
+        if (states[i].kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) {
+            if (past->ndim != 4 || !past->shape || past->shape[2] < 0) return 0;
+            if (init_ndims && init_shapes) {
+                if (init_ndims[ps] != 4) return 0;
+                const int* base = init_shapes + (size_t)ps * 8U;
+                if (past->shape[0] != base[0] || past->shape[1] != base[1] || past->shape[3] != base[3]) return 0;
+            }
+            if (past->shape[2] != eff_cur_state_seq) return 0;
+            if (states[i].max_seq_len > 0 && past->shape[2] > states[i].max_seq_len) return 0;
+        }
+
+        if (ns >= 0) {
+            const Tensor* pres = &tmp_slots[ns];
+            size_t pres_nb = 0;
+            if (!otplan_probe_slot_nbytes(pres, &pres_nb) || pres_nb > states[i].cap_bytes) return 0;
+            if (states[i].kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) {
+                if (pres->ndim != 4 || !pres->shape) return 0;
+                if (pres->shape[0] != past->shape[0] || pres->shape[1] != past->shape[1] || pres->shape[3] != past->shape[3]) return 0;
+                if (pres->shape[2] < past->shape[2] || pres->shape[2] < 0) return 0;
+                if (states[i].max_seq_len > 0 && pres->shape[2] > states[i].max_seq_len) return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 static inline int otplan_validate_io_buffers(
@@ -245,39 +311,38 @@ static inline int otplan_probe_dynamic_shapes_readonly(
             int kind = states[i].kind;
             size_t cap_bytes = states[i].cap_bytes;
             if (kind == OTPLAN_STORAGE_AUTO_POS_IDS) {
-                if (b_sz >= 0 && cur_seq >= 0 &&
-                    (cur_seq == 0 || (size_t)b_sz <= SIZE_MAX / (size_t)cur_seq)) {
-                    size_t total = (size_t)b_sz * (size_t)cur_seq;
-                    if (total <= SIZE_MAX / sizeof(int64_t) &&
-                        total * sizeof(int64_t) <= cap_bytes && tmp_slots[s].shape) {
-                        tmp_slots[s].ndim = 2;
-                        tmp_slots[s].shape[0] = b_sz;
-                        tmp_slots[s].shape[1] = cur_seq;
-                        tmp_slots[s].size = total;
-                    }
-                }
+                if (b_sz < 0 || cur_seq < 0 || !tmp_slots[s].shape) goto fail;
+                if (cur_seq != 0 && (size_t)b_sz > SIZE_MAX / (size_t)cur_seq) goto fail;
+                size_t total = (size_t)b_sz * (size_t)cur_seq;
+                if (total > SIZE_MAX / sizeof(int64_t) ||
+                    total * sizeof(int64_t) > cap_bytes) goto fail;
+                tmp_slots[s].ndim = 2;
+                tmp_slots[s].shape[0] = b_sz;
+                tmp_slots[s].shape[1] = cur_seq;
+                tmp_slots[s].size = total;
             } else if (eff_cur_state_seq == 0 && kind == OTPLAN_STORAGE_PERSISTENT_STATE) {
                 if (tmp_slots[s].ndim >= 2 && tmp_slots[s].shape && tmp_slots[s].shape[0] != b_sz && b_sz >= 0) {
                     size_t rest = 1;
-                    for (int d = 1; d < tmp_slots[s].ndim; ++d) rest *= (size_t)tmp_slots[s].shape[d];
-                    size_t item_b = otplan_dt_itemsize(tmp_slots[s].dtype);
-                    if (rest == 0 || (size_t)b_sz <= SIZE_MAX / rest) {
-                        size_t tot = (size_t)b_sz * rest;
-                        if (item_b == 0 || tot <= SIZE_MAX / item_b) {
-                            size_t need = tot * item_b;
-                            if (need <= cap_bytes) {
-                                tmp_slots[s].shape[0] = b_sz;
-                                tmp_slots[s].size = tot;
-                            }
-                        }
+                    for (int d = 1; d < tmp_slots[s].ndim; ++d) {
+                        int dim = tmp_slots[s].shape[d];
+                        if (dim < 0) goto fail;
+                        if (dim > 0 && rest > SIZE_MAX / (size_t)dim) goto fail;
+                        rest *= (size_t)dim;
                     }
+                    size_t item_b = otplan_dt_itemsize(tmp_slots[s].dtype);
+                    if (rest == 0 || (size_t)b_sz > SIZE_MAX / rest) goto fail;
+                    size_t tot = (size_t)b_sz * rest;
+                    if (item_b > 0 && tot > SIZE_MAX / item_b) goto fail;
+                    size_t need = tot * item_b;
+                    if (need > cap_bytes) goto fail;
+                    tmp_slots[s].shape[0] = b_sz;
+                    tmp_slots[s].size = tot;
                 }
             } else if (eff_cur_state_seq == 0 && kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) {
-                if (tmp_slots[s].ndim == 4 && tmp_slots[s].shape) {
-                    tmp_slots[s].shape[0] = b_sz;
-                    tmp_slots[s].shape[2] = 0;
-                    tmp_slots[s].size = 0;
-                }
+                if (tmp_slots[s].ndim != 4 || !tmp_slots[s].shape) goto fail;
+                tmp_slots[s].shape[0] = b_sz;
+                tmp_slots[s].shape[2] = 0;
+                tmp_slots[s].size = 0;
             }
         }
     }
@@ -285,6 +350,11 @@ static inline int otplan_probe_dynamic_shapes_readonly(
     if (!otplan_propagate_dynamic_shapes(
             tmp_slots, slot_kinds, slot_caps,
             (int)num_slots, steps, (int)num_steps)) {
+        goto fail;
+    }
+    if (!otplan_validate_probed_state_groups(
+            tmp_slots, init_ndims, init_shapes, num_slots,
+            num_states, states, eff_cur_state_seq)) {
         goto fail;
     }
 

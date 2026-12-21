@@ -295,6 +295,39 @@ def _export_mamba_plan(path: Path, max_l: int = 8) -> Path:
     return path
 
 
+def _export_kv_capacity_plan(path: Path, *, max_k: int = 6, max_v: int = 6, expose: bool = True) -> Path:
+    outputs = ["past_k", "present_k", "y", "present_v"] if expose else ["y", "present_k", "present_v"]
+    g = Graph(
+        [
+            FlashAttention(
+                ["q", "k", "v", "", "past_k", "past_v"],
+                ["y", "present_k", "present_v"],
+                q_num_heads=1,
+                kv_num_heads=1,
+                scale=0.5,
+                is_causal=1,
+            )
+        ],
+        ["q", "k", "v", "past_k", "past_v"],
+        outputs,
+        use_c_vm=True,
+    )
+
+    def sample(n: int) -> Tensor:
+        return Tensor(1, 1, n, 4, dtype="float32", data=np.zeros((1, 1, n, 4), dtype=np.float32))
+
+    g.export_otplan(
+        path,
+        *[sample(n) for n in (4, 4, 4, max_k, max_v)],
+        state_pairs={
+            "past_k": {"next_output": "present_k", "kind": "kv_seq", "max_seq_len": max_k},
+            "past_v": {"next_output": "present_v", "kind": "kv_seq", "max_seq_len": max_v},
+        },
+        expose_state_outputs=expose,
+    )
+    return path
+
+
 def _export_auto_pos_only_plan(path: Path, max_seq: int = 8) -> Path:
     g = Graph([ADD(["x", "pos_ids"], ["y"], dtype="int64")], ["x", "pos_ids"], ["y"], optimize_ir=False)
     g.export_otplan(
@@ -1045,3 +1078,44 @@ def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path
         assert s_cu.cuda_graph_launches == launches_after_b  # did NOT launch mismatched cached graph!
         assert d2h2 == view2.nbytes
         np.testing.assert_allclose(got2.data, ref2, rtol=1e-4, atol=1e-4)
+
+
+def test_kv_state_capacity_rejects_before_write_and_preserves_history(tmp_path):
+    p = _export_kv_capacity_plan(tmp_path / "kv_capacity.otplan", max_k=6, max_v=6, expose=True)
+    for dev in _devices():
+        with OTPlanSession(p, device=dev) as sess:
+            x4 = np.full((1, 1, 4, 4), 1.0, dtype=np.float32)
+            sess.run(x4, x4, x4)
+            assert sess.state_seq_len == 4
+
+            x4b = np.full((1, 1, 4, 4), 2.0, dtype=np.float32)
+            guarded = [np.full((1, 1, n, 4), -111.0, dtype=np.float32) for n in (4, 8, 4, 8)]
+            with pytest.raises(RuntimeError, match="shape propagation failed"):
+                sess.run(x4b, x4b, x4b, out_buffers=guarded)
+            assert sess.state_seq_len == 4
+            assert all((buf == -111.0).all() for buf in guarded)
+
+            with pytest.raises(RuntimeError, match="shape propagation failed"):
+                sess.run(x4b, x4b, x4b)
+            assert sess.state_seq_len == 4
+
+            x1 = np.full((1, 1, 1, 4), 3.0, dtype=np.float32)
+            past, present, y, present_v = sess.run(x1, x1, x1)
+            assert sess.state_seq_len == 5
+            np.testing.assert_array_equal(past.data[0, 0, :, 0], [1.0, 1.0, 1.0, 1.0])
+            np.testing.assert_array_equal(present.data[0, 0, :, 0], [1.0, 1.0, 1.0, 1.0, 3.0])
+            np.testing.assert_array_equal(present_v.data[0, 0, :, 0], [1.0, 1.0, 1.0, 1.0, 3.0])
+            np.testing.assert_allclose(y.data[0, 0, :, 0], [2.999951], rtol=1e-4, atol=1e-5)
+
+    p_full = _export_kv_capacity_plan(tmp_path / "kv_full.otplan", max_k=6, max_v=6, expose=False)
+    for dev in _devices():
+        with OTPlanSession(p_full, device=dev) as sess:
+            x4 = np.full((1, 1, 4, 4), 1.0, dtype=np.float32)
+            sess.run(x4, x4, x4)
+            x2 = np.full((1, 1, 2, 4), 2.0, dtype=np.float32)
+            sess.run(x2, x2, x2)
+            assert sess.state_seq_len == 6
+            x1 = np.full((1, 1, 1, 4), 3.0, dtype=np.float32)
+            with pytest.raises(RuntimeError, match="shape propagation failed"):
+                sess.run(x1, x1, x1)
+            assert sess.state_seq_len == 6

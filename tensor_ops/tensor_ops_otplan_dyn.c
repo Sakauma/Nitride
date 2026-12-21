@@ -118,6 +118,7 @@ int otplan_prepare_step_states(OTPlanContext* ctx, int is_static_exec) {
 void otplan_commit_step_states(OTPlanContext* ctx) {
     if (!ctx || ctx->num_state_bindings == 0) return;
     int updated_seq = -1;
+    int has_kv_seq = 0;
     for (uint32_t i = 0; i < ctx->num_state_bindings; ++i) {
         OTPlanStateBinding* sb = &ctx->states[i];
         if (sb->kind == OTPLAN_STORAGE_PERSISTENT_STATE || sb->kind == OTPLAN_STORAGE_PERSISTENT_PAGED_KV) {
@@ -135,6 +136,7 @@ void otplan_commit_step_states(OTPlanContext* ctx) {
                 }
             }
         } else if (sb->kind == OTPLAN_STORAGE_PERSISTENT_KV_SEQ) {
+            has_kv_seq = 1;
             int ps = sb->past_slot;
             int ns = sb->present_slot;
             if (ns >= 0 && (uint32_t)ns < ctx->num_slots && ctx->slots[ns].ndim == 4) {
@@ -155,7 +157,7 @@ void otplan_commit_step_states(OTPlanContext* ctx) {
     }
     if (updated_seq >= 0) {
         ctx->cur_state_seq = updated_seq;
-    } else if (ctx->num_inputs > 0) {
+    } else if (!has_kv_seq && ctx->num_inputs > 0) {
         int s0 = ctx->input_slots[0];
         if (ctx->slots[s0].ndim >= 2) ctx->cur_state_seq += ctx->slots[s0].shape[1];
     }
@@ -219,7 +221,9 @@ int otplan_execute_dynamic(
     }
     for (uint32_t i = 0; i < ctx->num_state_bindings; ++i) {
         st_descs[i].past_slot = ctx->states[i].past_slot;
+        st_descs[i].present_slot = ctx->states[i].present_slot;
         st_descs[i].kind = ctx->states[i].kind;
+        st_descs[i].max_seq_len = ctx->states[i].max_seq_len;
         st_descs[i].cap_bytes = ctx->states[i].cap_bytes;
     }
     int pv = otplan_probe_and_validate_dynamic(
