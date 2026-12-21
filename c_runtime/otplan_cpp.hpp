@@ -271,6 +271,9 @@ public:
         if (!a.clone_workspace) {
             throw std::runtime_error("Backend does not export otplan_clone_workspace");
         }
+        if (!a.workspace_clone_holds_weights || !a.workspace_clone_holds_weights()) {
+            throw std::runtime_error("Backend does not confirm independent shared-weight lifetime for clone_workspace");
+        }
         if (!m_handle) {
             throw std::runtime_error("Cannot clone empty or moved-from Session");
         }

@@ -2420,6 +2420,10 @@ int otplan_dynamic_query_is_readonly(void) {
     return 1;
 }
 
+int otplan_workspace_clone_holds_weights(void) {
+    return 1;
+}
+
 int otplan_execute_dynamic(
     void* handle,
     const void* const* input_buffers,

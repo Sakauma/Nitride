@@ -1063,6 +1063,8 @@ void* otplan_clone_workspace(const void* base_handle) {
     return c;
 }
 
+int otplan_workspace_clone_holds_weights(void) { return 1; }
+
 void otplan_destroy(void* handle) {
     MockHandle* h = (MockHandle*)handle;
     if (!h) return;
@@ -1277,10 +1279,28 @@ int main(int argc, char** argv) {
         *(void**)(&api->load_buffer) = dlsym(h, "otplan_load_buffer");
         *(void**)(&api->destroy) = dlsym(h, "otplan_destroy");
         *(void**)(&api->clone_workspace) = dlsym(h, "otplan_clone_workspace");
+        *(void**)(&api->workspace_clone_holds_weights) = dlsym(h, "otplan_workspace_clone_holds_weights");
         *(void**)(&api->num_inputs) = dlsym(h, "otplan_num_inputs");
         *(void**)(&api->num_outputs) = dlsym(h, "otplan_num_outputs");
         *(void**)(&api->execute) = dlsym(h, "otplan_execute");
     };
+
+    // 3b. Old backend without independent weight-lifetime capability must reject clone before calling it.
+    clear_log(log_path);
+    OTPlanBackend no_cap_api{};
+    open_no_nodelete(&no_cap_api);
+    no_cap_api.workspace_clone_holds_weights = nullptr;
+    void* h0 = no_cap_api.load_file("ok.otplan");
+    assert(h0 != nullptr);
+    {
+        ot::Session parent(no_cap_api, h0, false);
+        threw = false;
+        try { (void)parent.clone_workspace(); }
+        catch (const std::runtime_error&) { threw = true; }
+        assert(threw);
+    }
+    expect_eq(read_events(log_path), {"LOAD_FILE:1", "DESTROY:1"}, "clone_reject_missing_weight_lifetime_capability");
+    otplan_backend_close(&no_cap_api);
 
     clear_log(log_path);
     OTPlanBackend raw_api{};
@@ -1562,6 +1582,7 @@ def _run_python_clone_gc_and_lora_check(tmp_path: Path, device: str) -> None:
         child = parent.clone_workspace()
         assert not hasattr(child, "_parent_keepalive")
         assert child._lib is not None
+        assert child._lib.otplan_workspace_clone_holds_weights() == 1
         assert child._attached_lora is lora
 
         # Drop Python references to parent & local lora: parent MUST be GC'd, while child keeps _lib & _attached_lora alive!
@@ -1602,3 +1623,49 @@ def test_bug04b_python_clone_no_parent_keepalive_gc_and_lora_cuda(tmp_path: Path
         pytest.skip("CUDA backend not loaded")
     _run_python_clone_gc_and_lora_check(tmp_path, device="cuda")
     assert _nn.cuda_runtime_stats()["cached_weight_count"] == 0
+
+
+def test_bug04b_python_rejects_clone_without_independent_weight_capability(tmp_path: Path):
+    import gc
+    import weakref
+
+    plan_path = _export_stateful_const_plan(tmp_path / "old_capability.otplan")
+    x = np.full((2, 4), 0.5, dtype=np.float32)
+
+    class _OldBackendSpy:
+        def __init__(self, real, mode: str):
+            self._real = real
+            self._mode = mode
+            self.clone_calls = 0
+
+        def __getattr__(self, name):
+            if name == "otplan_workspace_clone_holds_weights":
+                if self._mode == "missing":
+                    raise AttributeError(name)
+                return lambda: 0
+            if name == "otplan_clone_workspace":
+                def _clone(_handle):
+                    self.clone_calls += 1
+                    return self._real.otplan_clone_workspace(_handle)
+                return _clone
+            return getattr(self._real, name)
+
+    for mode in ("missing", "zero"):
+        parent = OTPlanSession(plan_path, device="cpu")
+        twin = OTPlanSession(plan_path, device="cpu")
+        parent.run(x)
+        twin.run(x)
+        spy = _OldBackendSpy(parent._lib, mode)
+        parent._lib = spy
+        with pytest.raises(RuntimeError, match="independent shared-weight lifetime"):
+            parent.clone_workspace()
+        assert spy.clone_calls == 0
+        np.testing.assert_allclose(parent.run(x).data, twin.run(x).data, atol=1e-4)
+        twin.close()
+        if mode == "missing":
+            ref = weakref.ref(parent)
+            del parent
+            gc.collect()
+            assert ref() is None
+        else:
+            parent.close()

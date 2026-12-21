@@ -19,6 +19,7 @@ static void* p13_alloc64(size_t nbytes) {
 
 const char* orinflow_version_string(void) { return "1.0.0"; }
 int orinflow_abi_version(void) { return 13; }
+int otplan_workspace_clone_holds_weights(void) { return 1; }
 
 void* otplan_clone_workspace(const void* base_handle) {
     const OTPlanContext* b = (const OTPlanContext*)base_handle;

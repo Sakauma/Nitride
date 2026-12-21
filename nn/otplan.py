@@ -454,6 +454,9 @@ def _configure_otplan_c_abi(lib):
     if hasattr(lib, "otplan_clone_workspace"):
         lib.otplan_clone_workspace.argtypes = [ctypes.c_void_p]
         lib.otplan_clone_workspace.restype = ctypes.c_void_p
+    if hasattr(lib, "otplan_workspace_clone_holds_weights"):
+        lib.otplan_workspace_clone_holds_weights.argtypes = []
+        lib.otplan_workspace_clone_holds_weights.restype = ctypes.c_int
     if hasattr(lib, "otplan_export_kv_range"):
         lib.otplan_export_kv_range.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t]
         lib.otplan_export_kv_range.restype = ctypes.c_int
@@ -616,6 +619,11 @@ class OTPlanSession:
     def clone_workspace(self) -> "OTPlanSession":
         if not self._handle or not hasattr(self._lib, "otplan_clone_workspace"):
             raise RuntimeError("Backend does not support otplan_clone_workspace")
+        holds_weights = getattr(self._lib, "otplan_workspace_clone_holds_weights", None)
+        if holds_weights is None or not bool(holds_weights()):
+            raise RuntimeError(
+                "Backend does not confirm independent shared-weight lifetime for clone_workspace"
+            )
         ch = self._lib.otplan_clone_workspace(self._handle)
         if not ch:
             raise RuntimeError("otplan_clone_workspace failed")

@@ -103,6 +103,7 @@ typedef struct {
         int* const* output_shapes,
         size_t* output_nbytes
     );
+    int (*workspace_clone_holds_weights)(void);
 } OTPlanBackend;
 
 static inline int otplan_backend_open(OTPlanBackend* api, const char* so_path) {
@@ -151,6 +152,7 @@ static inline int otplan_backend_open(OTPlanBackend* api, const char* so_path) {
     *(void**)(&api->version_string) = dlsym(h, "orinflow_version_string");
     *(void**)(&api->abi_version) = dlsym(h, "orinflow_abi_version");
     *(void**)(&api->clone_workspace) = dlsym(h, "otplan_clone_workspace");
+    *(void**)(&api->workspace_clone_holds_weights) = dlsym(h, "otplan_workspace_clone_holds_weights");
     *(void**)(&api->export_kv_range) = dlsym(h, "otplan_export_kv_range");
     *(void**)(&api->import_kv_range) = dlsym(h, "otplan_import_kv_range");
     *(void**)(&api->lora_load_file) = dlsym(h, "otlora_load_file");
