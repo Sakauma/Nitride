@@ -385,7 +385,11 @@ class Attention(Ops):
         k_exp = np.repeat(pres_k_num, head_repeat, axis=1)
         v_exp = np.repeat(pres_v_num, head_repeat, axis=1)
 
-        score_scale = (1.0 / np.sqrt(float(hd))) if self.scale is None else float(self.scale)
+        score_scale = (
+            (1.0 / np.sqrt(float(hd)))
+            if self.scale is None or float(self.scale) < 0.0
+            else float(self.scale)
+        )
         raw_s = np.matmul(q4, np.swapaxes(k_exp, -2, -1)) * score_scale
         cap = 0.0 if (self.softcap is None or float(self.softcap) <= 0.0) else float(self.softcap)
         capped_s = np.tanh(raw_s / cap) * cap if cap > 0.0 else raw_s

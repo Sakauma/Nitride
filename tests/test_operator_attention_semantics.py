@@ -158,7 +158,11 @@ def _attention_plan_b_reference(
     k_exp = np.repeat(pres_k, repeat, axis=1)
     v_exp = np.repeat(pres_v, repeat, axis=1)
 
-    score_scale = (1.0 / math.sqrt(float(hd))) if scale is None else float(scale)
+    score_scale = (
+        (1.0 / math.sqrt(float(hd)))
+        if scale is None or float(scale) < 0.0
+        else float(scale)
+    )
     raw_s = np.matmul(q4, np.swapaxes(k_exp, -2, -1)) * score_scale
     cap = 0.0 if (softcap is None or float(softcap) <= 0.0) else float(softcap)
     capped_s = np.tanh(raw_s / cap) * cap if cap > 0.0 else raw_s
@@ -433,6 +437,26 @@ def _assert_plan_b_analytical_suite(expect_cuda):
     assert spy_neg.ext_calls == 1 and (not expect_cuda or (spy_neg.cuda_calls == 1 and spy_neg.cpu_fallback_calls == 0))
     np.testing.assert_allclose(y_neg.data.reshape(-1), [0.5], rtol=1e-6, atol=1e-6)
 
+    # 3b. C-equivalent scale contract: None/negative -> default 1/sqrt(head_size),
+    #     zero is explicit 0, positive is explicit positive.
+    q_scale = np.ones((1, 1, 1, 1), dtype=np.float32)
+    k_scale = np.array([[[[0.0], [1.0]]]], dtype=np.float32)
+    scale_inputs = [_tensor(q_scale, "float32"), _tensor(k_scale, "float32"), _tensor(v0, "float32")]
+    for scale, expected_y in (
+        (None, 1.0 / (1.0 + math.exp(-1.0))),
+        (-1.0, 1.0 / (1.0 + math.exp(-1.0))),
+        (0.0, 0.5),
+        (1.0, 1.0 / (1.0 + math.exp(-1.0))),
+        (2.0, 1.0 / (1.0 + math.exp(-2.0))),
+    ):
+        op_scale = Attention(["q", "k", "v"], ["y"], dtype="float32", scale=scale, is_causal=0)
+        spy_scale = _attach_attention_spy(op_scale, expect_cuda=expect_cuda)
+        if expect_cuda:
+            nn.cuda_reset_stats()
+        y_scale = op_scale.forward(*scale_inputs)["tensor"]
+        assert spy_scale.ext_calls == 1 and (not expect_cuda or (spy_scale.cuda_calls == 1 and spy_scale.cpu_fallback_calls == 0))
+        np.testing.assert_allclose(y_scale.data.reshape(-1), [expected_y], rtol=1e-6, atol=1e-6)
+
     # 5. All-masked bool row -> Y=0 and mode 3 qk=0 without NaN
     mask_false = np.array([[[[False, False]]]], dtype=np.bool_)
     op_allm = Attention(
@@ -650,6 +674,26 @@ def test_python_attention_fallback_short_mask_windows_precision_and_plan_b(monke
         np.testing.assert_allclose(py_w.data.reshape(-1), expected_w, rtol=1e-6, atol=1e-6)
         if c_w is not None:
             np.testing.assert_allclose(py_w.data, c_w.data, rtol=1e-6, atol=1e-6)
+
+    # 2b. Python fallback agrees with C scale sentinel: None/negative -> default, 0/positive explicit.
+    for scale, expected_y in (
+        (None, 1.0 / (1.0 + math.exp(-1.0))),
+        (-1.0, 1.0 / (1.0 + math.exp(-1.0))),
+        (0.0, 0.5),
+        (1.0, 1.0 / (1.0 + math.exp(-1.0))),
+        (2.0, 1.0 / (1.0 + math.exp(-2.0))),
+    ):
+        py_s, c_s = _run_py_and_optionally_c(
+            lambda scale=scale: Attention(["q", "k", "v"], ["y"], is_causal=0, scale=scale, dtype="float32"),
+            [
+                _tensor(np.ones((1, 1, 1, 1), dtype=np.float32), "float32"),
+                _tensor(np.array([[[[0.0], [1.0]]]], dtype=np.float32), "float32"),
+                _tensor(v0, "float32"),
+            ],
+        )
+        np.testing.assert_allclose(py_s.data.reshape(-1), [expected_y], rtol=1e-6, atol=1e-6)
+        if c_s is not None:
+            np.testing.assert_allclose(py_s.data, c_s.data, rtol=1e-6, atol=1e-6)
 
     # 3. Mode 2 pre-softmax rounding & FP16 softmax_precision (S1_REVIEW_R2#L63):
     #    FP32 zero scores, bias=[2048, 2048.5], FP16 softmax, V=[0, 1]:
