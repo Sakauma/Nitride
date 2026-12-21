@@ -784,6 +784,136 @@ def test_bug12_quality_gate_not_reduced_to_file_equality(tmp_path, monkeypatch):
     assert any("deprecated aliases" in msg for msg in failures)
 
 
+def test_runtime_evidence_rejects_empty_counts_type_path_conflicts_and_reference_promotion(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from tools.audit_ops import build_tiered_audit_report
+
+    repo_root = Path(__file__).resolve().parents[1]
+    c_lib = tmp_path / "tensor_ops.so"
+    c_lib.write_bytes(b"cpu-c-backend")
+    cuda_lib = tmp_path / "tensor_ops_cuda.so"
+    cuda_lib.write_bytes(b"cuda-runtime")
+    v_add = tmp_path / "verify_add"
+    v_add.write_bytes(b"verify-add")
+    v_div = tmp_path / "verify_div"
+    v_div.write_bytes(b"verify-div")
+
+    empty = tmp_path / "empty.json"
+    empty.write_text(
+        json.dumps(
+            dict(
+                run_id="r",
+                schema_version=1,
+                requested_ops=["add"],
+                selected_ops=["add"],
+                completion_status="completed",
+                cases=[],
+            )
+        ),
+        encoding="utf-8",
+    )
+    pr = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "tools/audit_ops.py"),
+            "--evidence",
+            str(empty),
+            "--strict-evidence",
+            "--expected-run-id",
+            "r",
+            "--expected-op",
+            "add",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert pr.returncode != 0
+    assert "missing_planned_case_count" in pr.stderr
+    assert "missing_completed_case_count" in pr.stderr
+
+    # Simulated execution path + target_verified label is contradictory and must not certify.
+    rep_bad = tmp_path / "bad_label.json"
+    _write_report(
+        rep_bad,
+        [
+            _make_valid_case(
+                "div",
+                "DIV",
+                cuda_lib,
+                v_div,
+                artifact_kind="deployment_cuda_runtime",
+                actual_backend="target_verified",
+                execution_path="native_cuda_simulated",
+            )
+        ],
+    )
+    tiered_bad = build_tiered_audit_report(evidence_path=rep_bad, expected_run_id="run-1")
+    div_bad = next(op for op in tiered_bad["operators"] if op["class_name"] == "DIV")
+    assert div_bad["runtime_status"] == "degraded"
+    assert any("tested_backend_mismatch" in r for r in div_bad["degrade_reasons"])
+    assert tiered_bad["tier_counts"]["target_verified"] == 0
+
+    # Simulated deployment + independently executed verifier must not promote overall tier to executed.
+    rep_sim = tmp_path / "sim_plus_verifier.json"
+    _write_report(
+        rep_sim,
+        [
+            _make_valid_case(
+                "div",
+                "DIV",
+                cuda_lib,
+                v_div,
+                artifact_kind="deployment_cuda_runtime",
+                actual_backend="cuda_simulated",
+                execution_path="native_cuda_simulated",
+            )
+        ],
+    )
+    tiered_sim = build_tiered_audit_report(evidence_path=rep_sim, expected_run_id="run-1")
+    div_sim = next(op for op in tiered_sim["operators"] if op["class_name"] == "DIV")
+    assert div_sim["runtime_status"] == "simulated"
+    assert div_sim["tier"] == "simulated"
+    assert div_sim["tracks"]["deployment_cuda_runtime"] == "simulated"
+    assert div_sim["tracks"]["standalone_cuda_verifier"] == "executed"
+    assert tiered_sim["tier_counts"]["executed"] == 0
+
+    # Proper target_verified execution path remains a valid positive.
+    rep_tv = tmp_path / "target_verified_ok.json"
+    _write_report(
+        rep_tv,
+        [
+            _make_valid_case(
+                "add",
+                "ADD",
+                cuda_lib,
+                v_add,
+                artifact_kind="deployment_cuda_runtime",
+                actual_backend="target_verified",
+                execution_path="target_verified",
+            )
+        ],
+    )
+    tiered_tv = build_tiered_audit_report(evidence_path=rep_tv, expected_run_id="run-1")
+    add_tv = next(op for op in tiered_tv["operators"] if op["class_name"] == "ADD")
+    assert add_tv["runtime_status"] == "target_verified"
+    assert add_tv["tier"] == "target_verified"
+    assert add_tv["tracks"]["deployment_cuda_runtime"] == "target_verified"
+    assert tiered_tv["tier_counts"]["target_verified"] == 1
+
+    # Counts must agree with selected plan, cases and completion state.
+    mismatch = tmp_path / "count_mismatch.json"
+    payload = json.loads(rep_tv.read_text(encoding="utf-8"))
+    payload["planned_case_count"] = 2
+    payload["completed_case_count"] = 2
+    mismatch.write_text(json.dumps(payload), encoding="utf-8")
+    evaluated = build_tiered_audit_report(evidence_path=mismatch, expected_run_id="run-1")["run_metadata"]
+    assert evaluated["current_run_valid"] is False
+    assert "incomplete_case_count" in evaluated["run_downgrade_reasons"]
+
+
 def test_bug12_repo_baseline_matches_locked_onnx_1_21_0_and_preserves_provenance():
     import json
 

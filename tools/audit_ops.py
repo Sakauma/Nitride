@@ -858,16 +858,23 @@ def _evaluate_single_case(
     if status != "passed":
         reasons.append(f"case_status:{status}")
 
-    it_passed = int(case.get("iterations_passed", 0) or 0)
+    raw_it_passed = case.get("iterations_passed")
+    it_passed = raw_it_passed if isinstance(raw_it_passed, int) and not isinstance(raw_it_passed, bool) else -1
     it_req = case.get("iterations_requested")
     if it_passed <= 0:
         reasons.append("zero_passed_iterations")
-    elif it_req is not None and it_passed < int(it_req):
+    if not isinstance(it_req, int) or isinstance(it_req, bool) or it_req <= 0:
+        reasons.append("invalid_iterations_requested")
+    elif it_passed < it_req:
         reasons.append("partial_iterations_passed")
+    elif it_passed > it_req:
+        reasons.append("excess_iterations_passed")
 
     mode = case.get("comparison_mode")
-    num_samples = int(case.get("numeric_valid_samples", 0) or 0)
-    exact_samples = int(case.get("exact_valid_samples", 0) or 0)
+    raw_num_samples = case.get("numeric_valid_samples")
+    raw_exact_samples = case.get("exact_valid_samples")
+    num_samples = raw_num_samples if isinstance(raw_num_samples, int) and not isinstance(raw_num_samples, bool) else -1
+    exact_samples = raw_exact_samples if isinstance(raw_exact_samples, int) and not isinstance(raw_exact_samples, bool) else -1
     if mode == "tolerance":
         if num_samples <= 0:
             reasons.append("zero_numeric_valid_samples")
@@ -898,10 +905,17 @@ def _evaluate_single_case(
         reasons.append(f"invalid_execution_path:{t_exec_path}")
     if not isinstance(t_syms, list) or len(t_syms) == 0:
         reasons.append("missing_called_symbols")
-    if t_kind == "cpu_c_backend" and t_backend != "cpu":
-        reasons.append(f"tested_backend_mismatch:{t_kind}:{t_backend}")
-    elif t_kind == "deployment_cuda_runtime" and t_backend not in {"cuda_real", "cuda_simulated", "target_verified"}:
-        reasons.append(f"tested_backend_mismatch:{t_kind}:{t_backend}")
+    if t_kind == "cpu_c_backend":
+        if t_backend != "cpu" or t_exec_path != "native_c":
+            reasons.append(f"tested_backend_mismatch:{t_kind}:{t_backend}:{t_exec_path}")
+    elif t_kind == "deployment_cuda_runtime":
+        valid_pair = (
+            (t_backend == "cuda_real" and t_exec_path == "native_cuda_real")
+            or (t_backend == "cuda_simulated" and t_exec_path == "native_cuda_simulated")
+            or (t_backend == "target_verified" and t_exec_path == "target_verified")
+        )
+        if not valid_pair:
+            reasons.append(f"tested_backend_mismatch:{t_kind}:{t_backend}:{t_exec_path}")
 
     if not t_path or not t_sha:
         reasons.append("missing_tested_artifact_hash")
@@ -943,9 +957,9 @@ def _evaluate_single_case(
     elif reasons:
         verdict = "degraded"
     else:
-        if t_backend == "target_verified":
+        if t_backend == "target_verified" and t_exec_path == "target_verified":
             tested_tier = "target_verified"
-        elif t_backend == "cuda_simulated":
+        elif t_backend == "cuda_simulated" and t_exec_path == "native_cuda_simulated":
             tested_tier = "simulated"
         else:
             tested_tier = "executed"
@@ -1058,27 +1072,89 @@ def evaluate_runtime_evidence(
     if completion_status not in {"completed", "completed_with_failures"}:
         run_reasons.append(f"incomplete_run:{completion_status}")
 
+    valid_planned_count = isinstance(planned_count, int) and not isinstance(planned_count, bool) and planned_count > 0
+    valid_completed_count = isinstance(completed_count, int) and not isinstance(completed_count, bool) and completed_count >= 0
+    if planned_count is None:
+        run_reasons.append("missing_planned_case_count")
+    elif isinstance(planned_count, int) and not isinstance(planned_count, bool) and planned_count == 0:
+        run_reasons.append("empty_planned_cases")
+    elif not valid_planned_count:
+        run_reasons.append("invalid_planned_case_count")
+    if completed_count is None:
+        run_reasons.append("missing_completed_case_count")
+    elif not valid_completed_count:
+        run_reasons.append("invalid_completed_case_count")
+
     if not isinstance(raw_cases, list):
         run_reasons.append("missing_cases_list")
         raw_cases = []
     else:
-        if planned_count is not None:
-            if int(planned_count) <= 0:
-                run_reasons.append("empty_planned_cases")
-            if len(raw_cases) < int(planned_count):
+        if valid_planned_count:
+            if len(raw_cases) < planned_count:
                 run_reasons.append("incomplete_case_count")
-        if completed_count is not None and planned_count is not None:
-            if int(completed_count) < int(planned_count):
+            elif len(raw_cases) != planned_count:
+                run_reasons.append("case_count_mismatch")
+        if valid_completed_count and valid_planned_count:
+            if completed_count < planned_count:
                 run_reasons.append("incomplete_completed_case_count")
+            elif completed_count != planned_count:
+                run_reasons.append("completed_case_count_mismatch")
+        if valid_completed_count and len(raw_cases) != completed_count:
+            run_reasons.append("completed_case_count_mismatch")
+
+    selected_list = selected_ops if isinstance(selected_ops, list) else []
+    selected_norm: set[str] = set()
+    if not isinstance(selected_ops, list):
+        run_reasons.append("missing_selected_ops")
+    elif len(selected_list) == 0:
+        run_reasons.append("empty_selected_ops")
+    else:
+        for op in selected_list:
+            if not isinstance(op, str) or not op.strip():
+                run_reasons.append("invalid_selected_op")
+                continue
+            selected_norm.add(normalize_name(op))
+
+    actual_case_ops: set[str] = set()
+    if isinstance(raw_cases, list) and len(raw_cases) > 0:
+        for case in raw_cases:
+            if not isinstance(case, dict):
+                run_reasons.append("invalid_case_entry")
+                continue
+            op_name = case.get("op_name")
+            if not isinstance(op_name, str) or not op_name.strip():
+                run_reasons.append("missing_case_op_name")
+                continue
+            actual_case_ops.add(normalize_name(op_name))
+        if selected_norm:
+            if not actual_case_ops.issubset(selected_norm):
+                run_reasons.append("unplanned_case_op")
+            if not selected_norm.issubset(actual_case_ops):
+                run_reasons.append("selected_op_missing_cases")
+
+    raw_selected_plan = report.get("selected_plan")
+    if raw_selected_plan is not None:
+        if not isinstance(raw_selected_plan, list):
+            run_reasons.append("invalid_selected_plan")
+        else:
+            if valid_planned_count and len(raw_selected_plan) != planned_count:
+                run_reasons.append("selected_plan_count_mismatch")
+            plan_ops: set[str] = set()
+            for entry in raw_selected_plan:
+                if not isinstance(entry, dict):
+                    run_reasons.append("invalid_selected_plan_entry")
+                    continue
+                op_name = entry.get("op_name")
+                if not isinstance(op_name, str) or not op_name.strip():
+                    run_reasons.append("invalid_selected_plan_entry")
+                    continue
+                plan_ops.add(normalize_name(op_name))
+            if selected_norm and plan_ops != selected_norm:
+                run_reasons.append("selected_plan_op_mismatch")
 
     if expected_ops is not None and len(expected_ops) > 0:
         expected_norm = {normalize_name(op) for op in expected_ops}
-        actual_selected = (
-            {normalize_name(str(op)) for op in selected_ops}
-            if isinstance(selected_ops, list)
-            else set()
-        )
-        if actual_selected != expected_norm:
+        if selected_norm != expected_norm:
             run_reasons.append("selected_plan_mismatch")
     elif require_full_plan:
         if requested_ops:
@@ -1206,7 +1282,11 @@ def aggregate_op_runtime_evidence(
                 else "unverified"
             )
 
-    overall_tier = max(tracks.values(), key=lambda tier: _TIER_RANK[tier])
+    overall_tier = (
+        runtime_status
+        if runtime_status in _TIER_RANK
+        else max(tracks.values(), key=lambda tier: _TIER_RANK[tier])
+    )
     return {
         "static_tier": max(static_tracks.values(), key=lambda tier: _TIER_RANK[tier]),
         "tier": overall_tier,
