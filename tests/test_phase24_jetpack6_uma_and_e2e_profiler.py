@@ -831,6 +831,14 @@ def test_bug14_acceptance_gate_counterexamples_and_cli_semantics(
     assert acc["gates"]["tensor_core_telemetries_active"] is False
     assert acc["orin_hardware_passed"] is False
 
+    # Counterexample A2: malformed/string completion evidence cannot certify.
+    for bad_completion in ("false", "true", 1, 0):
+        r = _base_real_cuda_report()
+        r["kernel_telemetry"]["target_completion_verified"] = bad_completion
+        acc = evaluate_orin_acceptance_gates(r)
+        assert acc["gate_statuses"]["tensor_core_telemetries_active"] == "fail"
+        assert acc["orin_hardware_passed"] is False
+
     # Counterexample B: patch-only or FP32 linear + FP16 patch -> fail
     for vtc_case in (
         {"available": True, "linear_tc_calls": 0, "patch_tc_calls": 2, "fp16_tc_calls": 0, "bf16_tc_calls": 0, "fp32_calls": 0},
@@ -867,6 +875,32 @@ def test_bug14_acceptance_gate_counterexamples_and_cli_semantics(
     r["environment"].update({"host_machine": "x86_64", "is_aarch64": False, "is_tegra_orin": False, "verified_orin_hardware": False, "inferred_orin_profile": "unknown"})
     acc = evaluate_orin_acceptance_gates(r)
     assert acc["gate_statuses"]["orin_platform_verified"] == "fail"
+    assert acc["orin_hardware_passed"] is False
+
+    # Counterexample E2: contradictory x86_64/non-Tegra flags cannot pass merely by setting True fields.
+    r = _base_real_cuda_report()
+    r["environment"].update({"host_machine": "x86_64", "is_aarch64": False, "is_tegra_orin": False})
+    r["kernel_telemetry"]["target_completion_verified"] = True
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["gate_statuses"]["orin_platform_verified"] == "fail"
+    assert acc["orin_hardware_passed"] is False
+
+    # Counterexample E3: cleared/missing UMA peak is not zero pass; unavailable telemetry is not_tested.
+    r = _base_real_cuda_report()
+    r["uma_summary"]["peak"] = {}
+    r["kernel_telemetry"]["vision_tc"].pop("available")
+    r["environment"]["cuda_backend_simulated"] = "false"
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["gate_statuses"]["uma_budget_respected"] == "not_tested"
+    assert acc["gate_statuses"]["exclusive_hotswap_residency_bounded"] == "not_tested"
+    assert acc["gate_statuses"]["tensor_core_telemetries_active"] == "not_tested"
+    assert acc["orin_hardware_passed"] is False
+
+    # Counterexample E4: missing workload provenance -> not_tested, not pass.
+    r = _base_real_cuda_report()
+    r.pop("workload_provenance")
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["gate_statuses"]["real_workload_evidence"] == "not_tested"
     assert acc["orin_hardware_passed"] is False
 
     # Counterexample F: explicit failure renders FAIL (never PASS) in table formatter

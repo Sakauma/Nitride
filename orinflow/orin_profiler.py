@@ -569,6 +569,18 @@ ORIN_HARDWARE_GATES = (
 )
 
 
+def _strict_bool(value) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _strict_int(value, *, minimum: int | None = None) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if minimum is not None and value < minimum:
+        return None
+    return value
+
+
 def evaluate_orin_acceptance_gates(report: dict) -> dict:
     """Evaluate functional smoke vs strict Orin hardware acceptance (Option 14-1).
 
@@ -578,85 +590,204 @@ def evaluate_orin_acceptance_gates(report: dict) -> dict:
       - `all_passed == functional_smoke_passed` (NOT `all(gates.values())`).
       - `orin_hardware_passed`: requires ALL functional gates AND ALL hardware gates == `"pass"`.
     """
-    uma_peak = report["uma_summary"]["peak"]
-    budget_b = int(report["uma_summary"]["uma_budget_bytes"])
-    total_fp = int(report["uma_summary"]["sum_all_workloads_footprint_bytes"])
-    peak_act = int(uma_peak.get("runtime_peak_resident_bytes", 0))
-    qvl_stats = report["qwen_vl_hybrid_mtp"]
-    op_hotspots = report["operator_hotspots"]
-    eff_dev = str(report.get("device", "cpu")).lower()
-    env = report.get("environment") or {}
-    kt = report.get("kernel_telemetry") or {}
-    prov = report.get("workload_provenance") or {}
+    def _as_dict(value) -> dict:
+        return value if isinstance(value, dict) else {}
+
+    uma_summary = _as_dict(report.get("uma_summary"))
+    uma_peak = _as_dict(uma_summary.get("peak"))
+    budget_raw = uma_summary.get("uma_budget_bytes")
+    total_raw = uma_summary.get("sum_all_workloads_footprint_bytes")
+    peak_raw = uma_peak.get("runtime_peak_resident_bytes")
+    budget_b = _strict_int(budget_raw, minimum=1)
+    total_fp = _strict_int(total_raw, minimum=1)
+    if peak_raw is None:
+        peak_act = None
+        peak_invalid = False
+    else:
+        peak_act = _strict_int(peak_raw, minimum=0)
+        peak_invalid = peak_act is None
+
+    qvl_stats = _as_dict(report.get("qwen_vl_hybrid_mtp"))
+    op_hotspots = report.get("operator_hotspots")
+    raw_device = report.get("device")
+    eff_dev = raw_device.strip().lower() if isinstance(raw_device, str) else ""
+    env = _as_dict(report.get("environment"))
+    kt = _as_dict(report.get("kernel_telemetry"))
+    prov = _as_dict(report.get("workload_provenance"))
 
     lossless_val = qvl_stats.get("lossless_mtp_verified")
     if lossless_val is None:
         lossless_status = "not_tested"
-    elif lossless_val is True:
-        lossless_status = "pass"
+    elif isinstance(lossless_val, bool):
+        lossless_status = "pass" if lossless_val else "fail"
     else:
         lossless_status = "fail"
 
-    vis_dec = qvl_stats.get("vision_resident_bytes_decode")
-    if vis_dec is None:
+    vis_dec_raw = qvl_stats.get("vision_resident_bytes_decode")
+    if vis_dec_raw is None:
         vis_hib_status = "not_tested"
     else:
-        vis_hib_status = "pass" if int(vis_dec) == 0 else "fail"
+        vis_dec = _strict_int(vis_dec_raw, minimum=0)
+        vis_hib_status = "fail" if vis_dec is None else ("pass" if vis_dec == 0 else "fail")
 
-    is_cuda_dev = eff_dev.startswith("cuda")
-    cuda_rt = kt.get("cuda_runtime") or {}
-    cuda_simulated = bool(env.get("cuda_backend_simulated")) or bool(cuda_rt.get("simulated"))
+    hotspot_ok = False
+    if isinstance(op_hotspots, list) and len(op_hotspots) >= 4:
+        call_sum = 0
+        hotspot_ok = True
+        for entry in op_hotspots:
+            if not isinstance(entry, dict):
+                hotspot_ok = False
+                break
+            calls = _strict_int(entry.get("calls"), minimum=0)
+            if calls is None:
+                hotspot_ok = False
+                break
+            call_sum += calls
+        hotspot_ok = hotspot_ok and call_sum > 0
+    profiler_status = "pass" if hotspot_ok else "fail"
+
+    if peak_act is None:
+        uma_budget_status = "fail" if peak_invalid else "not_tested"
+        hotswap_status = "fail" if peak_invalid else "not_tested"
+    else:
+        uma_budget_status = (
+            "not_tested" if budget_b is None else ("pass" if peak_act <= budget_b else "fail")
+        )
+        hotswap_status = (
+            "not_tested"
+            if total_fp is None
+            else ("pass" if peak_act < int(total_fp * 0.85) else "fail")
+        )
+
+    is_cuda_dev = isinstance(raw_device, str) and eff_dev.startswith("cuda")
+    cuda_rt = _as_dict(kt.get("cuda_runtime"))
+    env_cuda_avail = _strict_bool(env.get("cuda_backend_available"))
+    env_cuda_sim = _strict_bool(env.get("cuda_backend_simulated"))
+    rt_cuda_avail = _strict_bool(cuda_rt.get("available")) if "available" in cuda_rt else None
+    rt_cuda_sim = _strict_bool(cuda_rt.get("simulated")) if "simulated" in cuda_rt else None
+    cuda_flags_valid = (
+        env_cuda_avail is not None
+        and env_cuda_sim is not None
+        and rt_cuda_avail is not None
+        and rt_cuda_sim is not None
+    )
+    cuda_simulated = env_cuda_sim is True or rt_cuda_sim is True
+    actual_cuda_real = (
+        cuda_flags_valid
+        and env_cuda_avail is True
+        and env_cuda_sim is False
+        and rt_cuda_avail is True
+        and rt_cuda_sim is False
+    )
 
     if not is_cuda_dev:
         tc_status = "not_applicable"
         platform_status = "not_applicable"
         workload_status = "not_applicable"
     else:
-        if cuda_simulated or not bool(env.get("cuda_backend_available", cuda_rt.get("available", False))):
+        if cuda_simulated:
             tc_status = "not_applicable"
+        elif not actual_cuda_real:
+            tc_status = "not_tested"
         else:
-            vtc = kt.get("vision_tc") or {}
-            gdn = kt.get("gdn_wy") or {}
-            nsa4 = kt.get("nsa_int4") or {}
-            vision_linear_tc_ok = (
-                int(vtc.get("linear_tc_calls", 0)) > 0
-                and (int(vtc.get("fp16_tc_calls", 0)) + int(vtc.get("bf16_tc_calls", 0))) > 0
+            telemetry_specs = (
+                (
+                    _as_dict(kt.get("vision_tc")),
+                    ("linear_tc_calls", "fp16_tc_calls", "bf16_tc_calls"),
+                ),
+                (
+                    _as_dict(kt.get("gdn_wy")),
+                    ("total_calls", "wy_fp16_tc_calls", "wy_bf16_tc_calls"),
+                ),
+                (
+                    _as_dict(kt.get("nsa_int4")),
+                    ("int4_paged_decode_calls", "last_effective_tc_mode"),
+                ),
             )
-            gdn_wy_tc_ok = (
-                int(gdn.get("total_calls", 0)) > 0
-                and (int(gdn.get("wy_fp16_tc_calls", 0)) + int(gdn.get("wy_bf16_tc_calls", 0))) > 0
-            )
-            nsa_int4_ok = (
-                int(nsa4.get("int4_paged_decode_calls", 0)) > 0
-                and int(nsa4.get("last_effective_tc_mode", 0)) in (1, 2)
-            )
-            if not (vision_linear_tc_ok and gdn_wy_tc_ok and nsa_int4_ok):
+            telemetry_available = True
+            telemetry_invalid = False
+            for block, keys in telemetry_specs:
+                available = _strict_bool(block.get("available")) if "available" in block else None
+                if available is not True:
+                    if "available" in block and available is None:
+                        telemetry_invalid = True
+                    telemetry_available = False
+                    continue
+                for key in keys:
+                    if block.get(key) is None:
+                        telemetry_available = False
+                    elif _strict_int(block.get(key), minimum=0) is None:
+                        telemetry_invalid = True
+            if telemetry_invalid:
                 tc_status = "fail"
-            elif bool(kt.get("target_completion_verified", False)):
-                tc_status = "pass"
-            else:
-                # Per S1_FINAL_REVIEW: submission/counter evidence alone without S5
-                # device-completion proof does not certify target hardware path pass.
+            elif not telemetry_available:
                 tc_status = "not_tested"
+            else:
+                vtc = _as_dict(kt.get("vision_tc"))
+                gdn = _as_dict(kt.get("gdn_wy"))
+                nsa4 = _as_dict(kt.get("nsa_int4"))
+                vision_linear_tc_ok = (
+                    vtc["linear_tc_calls"] > 0
+                    and (vtc["fp16_tc_calls"] + vtc["bf16_tc_calls"]) > 0
+                )
+                gdn_wy_tc_ok = (
+                    gdn["total_calls"] > 0
+                    and (gdn["wy_fp16_tc_calls"] + gdn["wy_bf16_tc_calls"]) > 0
+                )
+                nsa_int4_ok = (
+                    nsa4["int4_paged_decode_calls"] > 0
+                    and nsa4["last_effective_tc_mode"] in (1, 2)
+                )
+                completion_raw = kt.get("target_completion_verified")
+                completion_bool = _strict_bool(completion_raw) if "target_completion_verified" in kt else None
+                if not (vision_linear_tc_ok and gdn_wy_tc_ok and nsa_int4_ok):
+                    tc_status = "fail"
+                elif completion_bool is True:
+                    tc_status = "pass"
+                elif completion_bool is False:
+                    tc_status = "not_tested"
+                elif completion_raw is None or "target_completion_verified" not in kt:
+                    tc_status = "not_tested"
+                else:
+                    tc_status = "fail"
 
+        inferred_profile = env.get("inferred_orin_profile")
+        host_machine = env.get("host_machine")
+        host_machine_ok = isinstance(host_machine, str) and host_machine.strip().lower() in {"aarch64", "arm64"}
+        top_profile = report.get("orin_profile")
         verified_orin_hw = (
-            bool(env.get("verified_orin_hardware", False))
-            and not bool(env.get("sysfs_override_active", False))
-            and not cuda_simulated
-            and str(env.get("inferred_orin_profile", "unknown")) in ORIN_HARDWARE_PROFILES
+            actual_cuda_real
+            and _strict_bool(env.get("verified_orin_hardware")) is True
+            and _strict_bool(env.get("sysfs_override_active")) is False
+            and _strict_bool(env.get("is_aarch64")) is True
+            and _strict_bool(env.get("is_tegra_orin")) is True
+            and host_machine_ok
+            and isinstance(inferred_profile, str)
+            and inferred_profile in ORIN_HARDWARE_PROFILES
+            and top_profile == inferred_profile
         )
         platform_status = "pass" if verified_orin_hw else "fail"
 
-        real_weights = prov.get("weight_source") == "real"
-        real_samples = prov.get("sample_source") == "real"
-        workload_status = "pass" if (real_weights and real_samples) else "not_tested"
+        weight_source = prov.get("weight_source")
+        sample_source = prov.get("sample_source")
+        if weight_source == "real" and sample_source == "real":
+            workload_status = "pass"
+        elif (
+            (weight_source is not None and not isinstance(weight_source, str))
+            or (sample_source is not None and not isinstance(sample_source, str))
+            or weight_source == "failed"
+            or sample_source == "failed"
+        ):
+            workload_status = "fail"
+        else:
+            workload_status = "not_tested"
 
     gate_statuses = {
-        "uma_budget_respected": ("pass" if peak_act <= budget_b else "fail") if budget_b > 0 else "not_tested",
+        "uma_budget_respected": uma_budget_status,
         "vision_hibernated_zero_decode_bytes": vis_hib_status,
         "lossless_mtp_speculative_parity": lossless_status,
-        "exclusive_hotswap_residency_bounded": ("pass" if peak_act < int(total_fp * 0.85) else "fail") if total_fp > 0 else "not_tested",
-        "operator_profiler_captured": "pass" if (len(op_hotspots) >= 4 and sum(int(e["calls"]) for e in op_hotspots) > 0) else "fail",
+        "exclusive_hotswap_residency_bounded": hotswap_status,
+        "operator_profiler_captured": profiler_status,
         "tensor_core_telemetries_active": tc_status,
         "orin_platform_verified": platform_status,
         "real_workload_evidence": workload_status,
