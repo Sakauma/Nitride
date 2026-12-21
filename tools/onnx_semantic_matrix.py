@@ -596,7 +596,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if (args.check or args.write) and (args.evidence or args.tiered_json):
+        print(
+            "ERROR: --check/--write static matrix modes are mutually exclusive with --evidence/--tiered-json tiered evidence modes",
+            file=sys.stderr,
+        )
+        return 2
     if args.evidence or args.tiered_json:
+        if args.tiered_json:
+            tiered_path = Path(args.tiered_json).expanduser().resolve()
+            protected_paths = {
+                Path(args.json).expanduser().resolve(),
+                Path(args.markdown).expanduser().resolve(),
+                DEFAULT_JSON.expanduser().resolve(),
+                DEFAULT_MARKDOWN.expanduser().resolve(),
+            }
+            if tiered_path in protected_paths:
+                print(
+                    "ERROR: --tiered-json output path must not overwrite the static matrix baseline "
+                    f"({tiered_path})",
+                    file=sys.stderr,
+                )
+                return 2
         tiered_payload = build_tiered_matrix(
             evidence_path=args.evidence,
             expected_run_id=args.expected_run_id,

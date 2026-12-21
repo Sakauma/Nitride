@@ -914,6 +914,38 @@ def test_runtime_evidence_rejects_empty_counts_type_path_conflicts_and_reference
     assert "incomplete_case_count" in evaluated["run_downgrade_reasons"]
 
 
+def test_bug12_static_and_tiered_modes_mutually_exclusive_and_never_overwrite_baseline(tmp_path):
+    import hashlib
+    import os
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    baseline = tmp_path / "baseline.json"
+    sentinel = "sentinel-static-baseline"
+    baseline.write_text(sentinel, encoding="utf-8")
+    baseline_sha = hashlib.sha256(baseline.read_bytes()).hexdigest()
+    other = tmp_path / "tiered.json"
+    md = tmp_path / "matrix.md"
+
+    cases = [
+        ["--check", "--constraints", str(tmp_path / "missing_constraints.txt"), "--json", str(baseline), "--tiered-json", str(baseline)],
+        ["--check", "--json", str(baseline), "--markdown", str(md), "--tiered-json", str(other)],
+        ["--write", "--json", str(baseline), "--markdown", str(md), "--tiered-json", str(other)],
+        ["--json", str(baseline), "--markdown", str(md), "--tiered-json", os.path.join(str(tmp_path), ".", "baseline.json")],
+    ]
+    for args in cases:
+        res = subprocess.run(
+            [sys.executable, str(repo_root / "tools/onnx_semantic_matrix.py"), *args],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 2, f"args={args} stdout={res.stdout} stderr={res.stderr}"
+        assert hashlib.sha256(baseline.read_bytes()).hexdigest() == baseline_sha
+        assert not other.exists()
+
+
 def test_bug12_repo_baseline_matches_locked_onnx_1_21_0_and_preserves_provenance():
     import json
 
