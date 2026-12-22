@@ -958,6 +958,8 @@ def test_old_backend_lacking_readonly_query_rejected_before_first_null_query(tmp
 def test_cuda_decode_fast_path_prefill_decode_overlap_and_spec_mismatch(tmp_path):
     if not cuda_is_available():
         pytest.skip("CUDA backend unavailable")
+    if os.environ.get("BUG02_REQUIRE_REAL_CUDA") == "1":
+        assert cuda_is_available() and not nn.cuda_is_simulated()
 
     p_std = _export_kv_lm_plan(tmp_path / "kv_std.otplan", vocab=16, hidden=8, heads=2, max_seq=8)
     p_trans = _export_kv_lm_plan(tmp_path / "kv_trans.otplan", vocab=16, hidden=8, heads=2, max_seq=8, transpose_out=True)
@@ -1181,6 +1183,8 @@ def test_kv_state_capacity_rejects_before_write_and_preserves_history(tmp_path):
 def test_cuda_decode_graph_replay_scratch_expansion_and_reset_rebuild(tmp_path):
     if not cuda_is_available():
         pytest.skip("CUDA backend unavailable")
+    if os.environ.get("BUG02_REQUIRE_REAL_CUDA") == "1":
+        assert cuda_is_available() and not nn.cuda_is_simulated()
 
     p = _export_kv_lm_plan(tmp_path / "kv_graph_epoch.otplan", max_seq=64)
     is_sim = nn.cuda_is_simulated()
@@ -1257,3 +1261,76 @@ def test_cuda_decode_graph_replay_scratch_expansion_and_reset_rebuild(tmp_path):
         assert s_cu.state_seq_len == 8
         assert d2h4 == guarded4.nbytes
         np.testing.assert_allclose(got4, ref4, rtol=1e-4, atol=1e-4)
+
+
+def test_bug04c_lora_attach_invalidates_decode_graph_sampling_and_restores_after_detach(tmp_path):
+    from nn.hadamard_lora import export_lora_to_otlora
+
+    if not cuda_is_available():
+        pytest.skip("CUDA backend unavailable")
+    plan = _export_kv_lm_plan(tmp_path / "lora_graph.otplan", max_seq=64)
+    adapter_path = tmp_path / "head.otlora"
+    export_lora_to_otlora(
+        [
+            {
+                "step_index": -1,
+                "A": np.ones((8, 1), dtype=np.float32),
+                "B": np.linspace(-200, 200, 16, dtype=np.float32).reshape(1, 16),
+                "scale": 1.0,
+            }
+        ],
+        adapter_path,
+    )
+    prefill = np.array([[1, 3, 5, 7]], dtype=np.int64)
+    dec1 = np.array([[9]], dtype=np.int64)
+    dec2 = np.array([[11]], dtype=np.int64)
+
+    def run_trace(device, stage, final_mode):
+        with OTPlanSession(plan, device=device) as s:
+            s.run(prefill)
+            assert s.state_seq_len == 4
+            if stage == "before":
+                s.attach_lora(adapter_path, scale=1.0)
+            s.run(dec1)
+            assert s.state_seq_len == 5
+            kv_mid = s.export_kv_prefix()
+            if stage == "after":
+                s.attach_lora(adapter_path, scale=1.0)
+            elif stage == "detach":
+                s.attach_lora(adapter_path, scale=1.0)
+                s.detach_lora()
+            launches_before = s.cuda_graph_launches if device == "cuda" else 0
+            if final_mode == "run":
+                token = int(s.run(dec2).data.reshape(-1).argmax())
+            else:
+                token = int(s.step_decode_sample([11], top_k=1, temperature=0.0)[0])
+            assert s.state_seq_len == 6
+            kv_final = s.export_kv_prefix()
+            assert len(kv_final) == 6 * s.kv_bytes_per_token
+            assert s.export_kv_prefix(5) == kv_mid
+            launches_after = s.cuda_graph_launches if device == "cuda" else 0
+            return token, launches_before, launches_after
+
+    cpu_refs = {}
+    for stage in ("plain", "before", "after", "detach"):
+        for final_mode in ("run", "sample"):
+            cpu_refs[(stage, final_mode)] = run_trace("cpu", stage, final_mode)[0]
+        assert cpu_refs[(stage, "run")] == cpu_refs[(stage, "sample")]
+    plain_token = cpu_refs[("plain", "run")]
+    lora_token = cpu_refs[("before", "run")]
+    assert plain_token != lora_token
+    assert cpu_refs[("after", "run")] == lora_token
+    assert cpu_refs[("detach", "run")] == plain_token
+
+    for stage in ("plain", "before", "after", "detach"):
+        for final_mode in ("run", "sample"):
+            if os.environ.get("BUG02_REQUIRE_REAL_CUDA") == "1":
+                assert cuda_is_available() and not nn.cuda_is_simulated()
+            token, launches_before, launches_after = run_trace("cuda", stage, final_mode)
+            assert token == cpu_refs[(stage, final_mode)]
+            if stage == "before":
+                assert launches_before == 0 and launches_after == 0
+            elif stage == "after":
+                assert launches_before >= 1 and launches_after == launches_before
+            else:
+                assert launches_after == launches_before + 1

@@ -3047,6 +3047,7 @@ static int crt_run_decode_graph_step(
     bool copy_logits_to_host,
     const OTPlanProbedOutSpec* expected_out
 ) {
+    if (!ctx || ctx->decode_graph_disabled || ctx->active_lora || batch_size <= 0) return 0;
     {
         CrtWorkspace& ws_chk = crt_workspace();
         std::lock_guard<std::mutex> lock(ws_chk.mtx);

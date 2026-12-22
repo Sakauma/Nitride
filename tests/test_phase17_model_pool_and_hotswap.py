@@ -873,6 +873,8 @@ def test_bug04c_cuda_clone_lifetime_parent_first_multi_child_and_nested(
     on BOTH mmap file load and in-memory buffer load, with exact cached-weight refcounting.
     """
     raw = _bind_cuda_cache_api(_phase17_isolated_cuda_sim)
+    if os.environ.get("PHASE17_REQUIRE_REAL_CUDA") == "1":
+        assert nn.cuda_is_available() and not nn.cuda_is_simulated()
     raw.cuda_backend_reset_pool()
     assert int(raw.cuda_backend_cached_weight_count()) == 0
 
@@ -1066,6 +1068,8 @@ def test_bug04c_cuda_cache_clear_reset_pool_decode_replay_and_uma_subslot_safety
       only the static_cache alias and does NOT prematurely unregister the whole mmap UMA range.
     """
     raw = _bind_cuda_cache_api(_phase17_isolated_cuda_sim)
+    if os.environ.get("PHASE17_REQUIRE_REAL_CUDA") == "1":
+        assert nn.cuda_is_available() and not nn.cuda_is_simulated()
     raw.cuda_backend_reset_pool()
     assert int(raw.cuda_backend_cached_weight_count()) == 0
 
