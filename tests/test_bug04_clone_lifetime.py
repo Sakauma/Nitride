@@ -1669,3 +1669,43 @@ def test_bug04b_python_rejects_clone_without_independent_weight_capability(tmp_p
             assert ref() is None
         else:
             parent.close()
+
+
+def test_bug04b_public_c_sdk_clone_capability_gate(tmp_path: Path):
+    gcc = shutil.which("gcc")
+    if not gcc:
+        pytest.skip("gcc not found")
+    src = tmp_path / "c_sdk_clone_gate.c"
+    exe = tmp_path / "c_sdk_clone_gate"
+    src.write_text(
+        r'''
+#include "include/orinflow/orinflow.h"
+#include <stdio.h>
+static int calls;
+static void *stub(const void *handle) { ++calls; return (void *)handle; }
+static int holds_no(void) { return 0; }
+static int holds_yes(void) { return 1; }
+int main(void) {
+    of_runtime_t rt = {0};
+    rt.api.clone_workspace = stub;
+    of_session_t parent = {&rt, &rt}, child = {0};
+    for (int i = 0; i < 3; ++i) {
+        rt.api.workspace_clone_holds_weights = i == 0 ? NULL : (i == 1 ? holds_no : holds_yes);
+        calls = 0;
+        int rc = of_session_clone_workspace(&parent, &child);
+        printf("%d %d %d\n", i == 0 ? -1 : i - 1, rc, calls);
+    }
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+    build = subprocess.run(
+        [gcc, "-std=gnu11", "-I", str(Path(__file__).resolve().parents[1]), "-o", str(exe), str(src), "-ldl"],
+        capture_output=True,
+        text=True,
+    )
+    assert build.returncode == 0, build.stderr
+    run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == ["-1 5 0", "0 5 0", "1 0 1"]

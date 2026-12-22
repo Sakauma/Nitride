@@ -81,6 +81,10 @@ static inline of_status_t of_session_create(of_runtime_t* rt, const char* otplan
 static inline of_status_t of_session_clone_workspace(const of_session_t* base_sess, of_session_t* out_clone) {
     if (!base_sess || !base_sess->rt || !base_sess->handle || !out_clone) return OF_ERR_INVALID_ARG;
     if (!base_sess->rt->api.clone_workspace) return OF_ERR_UNSUPPORTED;
+    if (!base_sess->rt->api.workspace_clone_holds_weights ||
+        !base_sess->rt->api.workspace_clone_holds_weights()) {
+        return OF_ERR_UNSUPPORTED;
+    }
     void* h = base_sess->rt->api.clone_workspace(base_sess->handle);
     if (!h) return OF_ERR_MODEL_LOAD;
     out_clone->rt = base_sess->rt;
