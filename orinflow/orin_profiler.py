@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import tempfile
 import threading
@@ -659,7 +660,10 @@ def evaluate_orin_acceptance_gates(report: dict) -> dict:
             else ("pass" if peak_act < int(total_fp * 0.85) else "fail")
         )
 
-    is_cuda_dev = isinstance(raw_device, str) and eff_dev.startswith("cuda")
+    is_cpu_dev = isinstance(raw_device, str) and (eff_dev == "cpu" or eff_dev.startswith("cpu:"))
+    strict_cuda_device = eff_dev == "cuda" or re.fullmatch(r"cuda:\d+", eff_dev) is not None
+    device_simulated_marker = "simulat" in eff_dev
+    is_cuda_dev = not is_cpu_dev
     cuda_rt = _as_dict(kt.get("cuda_runtime"))
     env_cuda_avail = _strict_bool(env.get("cuda_backend_available"))
     env_cuda_sim = _strict_bool(env.get("cuda_backend_simulated"))
@@ -671,9 +675,11 @@ def evaluate_orin_acceptance_gates(report: dict) -> dict:
         and rt_cuda_avail is not None
         and rt_cuda_sim is not None
     )
-    cuda_simulated = env_cuda_sim is True or rt_cuda_sim is True
+    cuda_simulated = env_cuda_sim is True or rt_cuda_sim is True or device_simulated_marker
     actual_cuda_real = (
-        cuda_flags_valid
+        strict_cuda_device
+        and not device_simulated_marker
+        and cuda_flags_valid
         and env_cuda_avail is True
         and env_cuda_sim is False
         and rt_cuda_avail is True
@@ -768,17 +774,81 @@ def evaluate_orin_acceptance_gates(report: dict) -> dict:
         )
         platform_status = "pass" if verified_orin_hw else "fail"
 
+        def _artifact_conflict(value) -> bool:
+            if isinstance(value, str):
+                lowered = value.lower()
+                return any(marker in lowered for marker in ("synthetic", "simulat", "fake", "missing", "failed"))
+            if isinstance(value, (list, tuple)):
+                return any(_artifact_conflict(item) for item in value)
+            if isinstance(value, dict):
+                return any(_artifact_conflict(item) for item in value.values())
+            return False
+
+        def _real_artifact_state(artifacts, keys, *, sample_metadata: bool) -> str:
+            if not isinstance(artifacts, dict) or any(k not in artifacts for k in keys):
+                return "not_tested"
+            missing = False
+            invalid = False
+            conflict = False
+            for key in keys:
+                value = artifacts.get(key)
+                if value is None:
+                    missing = True
+                    continue
+                if _artifact_conflict(value):
+                    conflict = True
+                    continue
+                if sample_metadata and isinstance(value, dict):
+                    path = value.get("path")
+                    digest = value.get("sha256")
+                    if (
+                        not isinstance(path, str)
+                        or not path.strip()
+                        or not isinstance(digest, str)
+                        or not digest.strip()
+                    ):
+                        missing = True
+                elif isinstance(value, str) and value.strip():
+                    continue
+                elif isinstance(value, dict):
+                    continue
+                else:
+                    invalid = True
+            if invalid:
+                return "fail"
+            if conflict:
+                return "fail"
+            if missing:
+                return "not_tested"
+            return "pass"
+
         weight_source = prov.get("weight_source")
         sample_source = prov.get("sample_source")
-        if weight_source == "real" and sample_source == "real":
-            workload_status = "pass"
-        elif (
+        source_bad = (
             (weight_source is not None and not isinstance(weight_source, str))
             or (sample_source is not None and not isinstance(sample_source, str))
             or weight_source == "failed"
             or sample_source == "failed"
-        ):
+        )
+        if source_bad:
             workload_status = "fail"
+        elif weight_source == "real" and sample_source == "real":
+            weight_state = _real_artifact_state(
+                prov.get("weight_artifacts"),
+                ("qwen_vl_bundle", "dinov3_plan", "sam2_bundle"),
+                sample_metadata=False,
+            )
+            sample_state = _real_artifact_state(
+                prov.get("sample_artifacts"),
+                ("image", "video"),
+                sample_metadata=True,
+            )
+            if "fail" in (weight_state, sample_state):
+                workload_status = "fail"
+            elif "not_tested" in (weight_state, sample_state):
+                workload_status = "not_tested"
+            else:
+                workload_status = "pass"
         else:
             workload_status = "not_tested"
 

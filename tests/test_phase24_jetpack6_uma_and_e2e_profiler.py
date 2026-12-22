@@ -903,6 +903,43 @@ def test_bug14_acceptance_gate_counterexamples_and_cli_semantics(
     assert acc["gate_statuses"]["real_workload_evidence"] == "not_tested"
     assert acc["orin_hardware_passed"] is False
 
+    # R3-G: real source labels require concrete artifact identity evidence.
+    r = _base_real_cuda_report()
+    r["kernel_telemetry"]["target_completion_verified"] = True
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["functional_smoke_passed"] is True
+    assert acc["gate_statuses"]["tensor_core_telemetries_active"] == "pass"
+    assert acc["gate_statuses"]["real_workload_evidence"] == "not_tested"
+    assert acc["orin_hardware_passed"] is False
+
+    r = _base_real_cuda_report()
+    r["kernel_telemetry"]["target_completion_verified"] = True
+    r["workload_provenance"].update(
+        weight_artifacts={"qwen_vl_bundle": "synthetic", "dinov3_plan": "synthetic", "sam2_bundle": "synthetic"},
+        sample_artifacts={"image": "synthetic_random", "video": "synthetic_random"},
+    )
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["gate_statuses"]["real_workload_evidence"] == "fail"
+    assert acc["orin_hardware_passed"] is False
+
+    r = _base_real_cuda_report()
+    r["kernel_telemetry"]["target_completion_verified"] = True
+    r["workload_provenance"].update(
+        weight_artifacts={
+            "qwen_vl_bundle": "/models/qwen_bundle",
+            "dinov3_plan": "/models/dinov3.otplan",
+            "sam2_bundle": "/models/sam2_bundle",
+        },
+        sample_artifacts={
+            "image": {"path": "/samples/image.png", "sha256": "a" * 64, "shape": [1, 1, 3]},
+            "video": {"path": "/samples/video.npy", "sha256": "b" * 64, "shape": [2, 1, 1, 3]},
+        },
+    )
+    r["device"] = "cuda_simulated"
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["gate_statuses"]["orin_platform_verified"] == "fail"
+    assert acc["orin_hardware_passed"] is False
+
     # Counterexample F: explicit failure renders FAIL (never PASS) in table formatter
     r = _base_real_cuda_report()
     r["qwen_vl_hybrid_mtp"]["lossless_mtp_verified"] = False
