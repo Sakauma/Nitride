@@ -603,18 +603,33 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     if args.evidence or args.tiered_json:
+        tiered_resolved = None
         if args.tiered_json:
-            tiered_path = Path(args.tiered_json).expanduser().resolve()
+            tiered_resolved = Path(args.tiered_json).expanduser().resolve()
             protected_paths = {
                 Path(args.json).expanduser().resolve(),
                 Path(args.markdown).expanduser().resolve(),
                 DEFAULT_JSON.expanduser().resolve(),
                 DEFAULT_MARKDOWN.expanduser().resolve(),
             }
-            if tiered_path in protected_paths:
+            conflict = tiered_resolved in protected_paths
+            if not conflict and tiered_resolved.exists():
+                target_stat = tiered_resolved.stat()
+                for protected_path in protected_paths:
+                    try:
+                        protected_stat = protected_path.stat()
+                    except OSError:
+                        continue
+                    if (
+                        protected_stat.st_dev == target_stat.st_dev
+                        and protected_stat.st_ino == target_stat.st_ino
+                    ):
+                        conflict = True
+                        break
+            if conflict:
                 print(
                     "ERROR: --tiered-json output path must not overwrite the static matrix baseline "
-                    f"({tiered_path})",
+                    f"({tiered_resolved})",
                     file=sys.stderr,
                 )
                 return 2
@@ -625,10 +640,9 @@ def main(argv: list[str] | None = None) -> int:
             cuda_dir=args.cuda_dir,
         )
         if args.tiered_json:
-            tiered_path = Path(args.tiered_json)
-            tiered_path.parent.mkdir(parents=True, exist_ok=True)
-            tiered_path.write_text(json.dumps(tiered_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            print(f"Wrote tiered ONNX semantic matrix JSON: {tiered_path}")
+            tiered_resolved.parent.mkdir(parents=True, exist_ok=True)
+            tiered_resolved.write_text(json.dumps(tiered_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            print(f"Wrote tiered ONNX semantic matrix JSON: {tiered_resolved}")
         else:
             print(json.dumps(tiered_payload, indent=2, sort_keys=True))
         return 0

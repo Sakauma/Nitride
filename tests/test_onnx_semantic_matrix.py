@@ -1047,6 +1047,54 @@ def test_bug13_runtime_evidence_matches_selected_plan_by_case_id_and_spec(tmp_pa
     assert pr.returncode != 0
 
 
+def test_bug12_hardlinked_tiered_output_cannot_overwrite_static_baseline(tmp_path):
+    import hashlib
+    import os
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    for suffix, protected_flag in (("json", "--json"), ("markdown", "--markdown")):
+        baseline = tmp_path / f"baseline_{suffix}"
+        sentinel = f"sentinel-{suffix}"
+        baseline.write_text(sentinel, encoding="utf-8")
+        alias = tmp_path / f"tiered_alias_{suffix}.json"
+        os.link(baseline, alias)
+        before_sha = hashlib.sha256(baseline.read_bytes()).hexdigest()
+        other_json = tmp_path / "other_static.json"
+        other_md = tmp_path / "other_static.md"
+        args = [
+            sys.executable,
+            str(repo_root / "tools/onnx_semantic_matrix.py"),
+            "--json",
+            str(other_json),
+            "--markdown",
+            str(other_md),
+            protected_flag,
+            str(baseline),
+            "--tiered-json",
+            str(alias),
+        ]
+        res = subprocess.run(args, cwd=repo_root, capture_output=True, text=True)
+        assert res.returncode == 2, f"{suffix}: {res.stdout} {res.stderr}"
+        assert baseline.read_text(encoding="utf-8") == sentinel
+        assert hashlib.sha256(baseline.read_bytes()).hexdigest() == before_sha
+
+    # Independent output path remains a valid positive.
+    baseline = tmp_path / "independent_static.json"
+    baseline.write_text("independent-sentinel", encoding="utf-8")
+    md = tmp_path / "independent_static.md"
+    md.write_text("independent-md", encoding="utf-8")
+    separate = tmp_path / "separate" / "tiered.json"
+    rc = onnx_semantic_matrix.main(
+        ["--json", str(baseline), "--markdown", str(md), "--tiered-json", str(separate)]
+    )
+    assert rc == 0
+    assert separate.is_file()
+    assert baseline.read_text(encoding="utf-8") == "independent-sentinel"
+    assert md.read_text(encoding="utf-8") == "independent-md"
+
+
 def test_bug12_repo_baseline_matches_locked_onnx_1_21_0_and_preserves_provenance():
     import json
 
