@@ -922,6 +922,68 @@ def test_bug14_acceptance_gate_counterexamples_and_cli_semantics(
     assert acc["gate_statuses"]["real_workload_evidence"] == "fail"
     assert acc["orin_hardware_passed"] is False
 
+    valid_weight_artifacts = {
+        "qwen_vl_bundle": "/models/qwen_bundle",
+        "dinov3_plan": "/models/dinov3.otplan",
+        "sam2_bundle": "/models/sam2_bundle",
+    }
+    valid_sample_artifacts = {
+        "image": {"path": "/data/fake_news_detection/real/image.png", "sha256": "a" * 64, "shape": [1, 1, 3]},
+        "video": {"path": "/samples/video.npy", "sha256": "b" * 64, "shape": [2, 1, 1, 3]},
+    }
+
+    r = _base_real_cuda_report()
+    r["kernel_telemetry"]["target_completion_verified"] = True
+    r["workload_provenance"].update(
+        weight_artifacts=valid_weight_artifacts,
+        sample_artifacts=valid_sample_artifacts,
+    )
+    acc = evaluate_orin_acceptance_gates(r)
+    assert acc["gate_statuses"]["real_workload_evidence"] == "pass"
+    assert acc["orin_hardware_passed"] is True
+
+    def _with_artifact_edit(edit):
+        rep = _base_real_cuda_report()
+        rep["kernel_telemetry"]["target_completion_verified"] = True
+        rep["workload_provenance"].update(
+            weight_artifacts=dict(valid_weight_artifacts),
+            sample_artifacts={
+                "image": dict(valid_sample_artifacts["image"]),
+                "video": dict(valid_sample_artifacts["video"]),
+            },
+        )
+        edit(rep["workload_provenance"])
+        return evaluate_orin_acceptance_gates(rep)
+
+    for edit in (
+        lambda p: p["weight_artifacts"].__setitem__("dinov3_plan", {}),
+        lambda p: p["weight_artifacts"].__setitem__("sam2_bundle", ""),
+        lambda p: p["weight_artifacts"].__setitem__("sam2_bundle", 1),
+        lambda p: p["weight_artifacts"].__setitem__("sam2_bundle", "synthetic"),
+        lambda p: p["sample_artifacts"].__setitem__("image", {}),
+        lambda p: p["sample_artifacts"].__setitem__("video", "real"),
+        lambda p: p["sample_artifacts"]["image"].__setitem__("path", " "),
+        lambda p: p["sample_artifacts"]["image"].__setitem__("sha256", "?"),
+        lambda p: p["sample_artifacts"]["image"].__setitem__("sha256", "z" * 64),
+    ):
+        acc = _with_artifact_edit(edit)
+        assert acc["gate_statuses"]["real_workload_evidence"] == "fail"
+        assert acc["orin_hardware_passed"] is False
+
+    def _all_placeholders(p):
+        for key in p["weight_artifacts"]:
+            p["weight_artifacts"][key] = {}
+        for key in p["sample_artifacts"]:
+            p["sample_artifacts"][key] = "real"
+
+    acc = _with_artifact_edit(_all_placeholders)
+    assert acc["gate_statuses"]["real_workload_evidence"] == "fail"
+    assert acc["orin_hardware_passed"] is False
+
+    acc = _with_artifact_edit(lambda p: p.pop("sample_artifacts"))
+    assert acc["gate_statuses"]["real_workload_evidence"] == "not_tested"
+    assert acc["orin_hardware_passed"] is False
+
     r = _base_real_cuda_report()
     r["kernel_telemetry"]["target_completion_verified"] = True
     r["workload_provenance"].update(

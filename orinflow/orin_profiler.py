@@ -774,15 +774,20 @@ def evaluate_orin_acceptance_gates(report: dict) -> dict:
         )
         platform_status = "pass" if verified_orin_hw else "fail"
 
+        _artifact_sentinels = frozenset({"synthetic", "synthetic_random", "failed"})
+        _sha256_hex = re.compile(r"[0-9a-fA-F]{64}")
+
         def _artifact_conflict(value) -> bool:
             if isinstance(value, str):
-                lowered = value.lower()
-                return any(marker in lowered for marker in ("synthetic", "simulat", "fake", "missing", "failed"))
+                return value in _artifact_sentinels
             if isinstance(value, (list, tuple)):
                 return any(_artifact_conflict(item) for item in value)
             if isinstance(value, dict):
                 return any(_artifact_conflict(item) for item in value.values())
             return False
+
+        def _nonempty_path(value) -> bool:
+            return isinstance(value, str) and bool(value.strip())
 
         def _real_artifact_state(artifacts, keys, *, sample_metadata: bool) -> str:
             if not isinstance(artifacts, dict) or any(k not in artifacts for k in keys):
@@ -795,25 +800,31 @@ def evaluate_orin_acceptance_gates(report: dict) -> dict:
                 if value is None:
                     missing = True
                     continue
+                if isinstance(value, (dict, list, tuple)) and not value:
+                    invalid = True
+                    continue
                 if _artifact_conflict(value):
                     conflict = True
                     continue
-                if sample_metadata and isinstance(value, dict):
+                if sample_metadata:
+                    if not isinstance(value, dict):
+                        invalid = True
+                        continue
                     path = value.get("path")
                     digest = value.get("sha256")
-                    if (
-                        not isinstance(path, str)
-                        or not path.strip()
-                        or not isinstance(digest, str)
-                        or not digest.strip()
-                    ):
+                    if path is None or digest is None:
                         missing = True
-                elif isinstance(value, str) and value.strip():
-                    continue
-                elif isinstance(value, dict):
-                    continue
+                        continue
+                    if not _nonempty_path(path):
+                        invalid = True
+                        continue
+                    if not isinstance(digest, str) or _sha256_hex.fullmatch(digest) is None:
+                        invalid = True
+                        continue
                 else:
-                    invalid = True
+                    if not _nonempty_path(value):
+                        invalid = True
+                        continue
             if invalid:
                 return "fail"
             if conflict:
