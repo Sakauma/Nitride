@@ -946,6 +946,107 @@ def test_bug12_static_and_tiered_modes_mutually_exclusive_and_never_overwrite_ba
         assert not other.exists()
 
 
+def test_bug13_runtime_evidence_matches_selected_plan_by_case_id_and_spec(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from tools.audit_ops import build_tiered_audit_report
+
+    repo_root = Path(__file__).resolve().parents[1]
+    c_lib = tmp_path / "tensor_ops.so"
+    c_lib.write_bytes(b"cpu-c-backend")
+    v_add = tmp_path / "verify_add"
+    v_add.write_bytes(b"verify-add")
+    case0 = _make_valid_case("add", "ADD", c_lib, v_add, case_id="add#0")
+    case1 = _make_valid_case("add", "ADD", c_lib, v_add, case_id="add#1")
+    case1["shapes"] = [[128]]
+    plan_fields = ("case_id", "op_name", "op_class", "shapes", "dtypes", "out_dtype", "attrs")
+    selected_plan = [{k: c[k] for k in plan_fields} for c in (case0, case1)]
+    report = tmp_path / "plan_report.json"
+
+    def evaluate(cases, plan=None, *, planned=2, completed=2):
+        _write_report(report, cases)
+        payload = json.loads(report.read_text(encoding="utf-8"))
+        payload["planned_case_count"] = planned
+        payload["completed_case_count"] = completed
+        if plan is not None:
+            payload["selected_plan"] = plan
+        report.write_text(json.dumps(payload), encoding="utf-8")
+        tiered = build_tiered_audit_report(evidence_path=report, expected_run_id="run-1")
+        row = next(o for o in tiered["operators"] if o["class_name"] == "ADD")
+        return tiered, row
+
+    # Unordered but one-to-one complete results pass.
+    tiered, row = evaluate([case1, case0], selected_plan)
+    assert tiered["run_metadata"]["current_run_valid"] is True
+    assert row["runtime_status"] == "executed" and row["tier"] == "executed"
+
+    out_json = tmp_path / "tiered.json"
+    pr = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "tools/audit_ops.py"),
+            "--evidence",
+            str(report),
+            "--strict-evidence",
+            "--expected-run-id",
+            "run-1",
+            "--expected-op",
+            "add",
+            "--tiered-json",
+            str(out_json),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert pr.returncode == 0
+
+    # Duplicate result standing in for another case is rejected.
+    tiered, row = evaluate([case0, case0], selected_plan)
+    reasons = set(tiered["run_metadata"]["run_downgrade_reasons"])
+    assert tiered["run_metadata"]["current_run_valid"] is False
+    assert row["runtime_status"] == "degraded" and row["tier"] != "executed"
+    assert {"duplicate_case_id", "missing_planned_case_id"}.issubset(reasons)
+
+    # Missing and replacement case IDs are rejected.
+    tiered, _ = evaluate([case0], selected_plan)
+    assert "missing_planned_case_id" in tiered["run_metadata"]["run_downgrade_reasons"]
+    replaced = dict(case1)
+    replaced["case_id"] = "add#2"
+    tiered, _ = evaluate([case0, replaced], selected_plan)
+    reasons = set(tiered["run_metadata"]["run_downgrade_reasons"])
+    assert {"unplanned_case_id", "missing_planned_case_id"}.issubset(reasons)
+
+    # Same case ID with a different specification is rejected.
+    wrong_spec = dict(case1)
+    wrong_spec["shapes"] = [[64]]
+    tiered, row = evaluate([case0, wrong_spec], selected_plan)
+    reasons = set(tiered["run_metadata"]["run_downgrade_reasons"])
+    assert "selected_plan_case_spec_mismatch:shapes" in reasons
+    assert row["runtime_status"] == "degraded"
+    report.write_text(json.dumps({**json.loads(report.read_text()), "cases": [case0, wrong_spec]}), encoding="utf-8")
+    pr = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "tools/audit_ops.py"),
+            "--evidence",
+            str(report),
+            "--strict-evidence",
+            "--expected-run-id",
+            "run-1",
+            "--expected-op",
+            "add",
+            "--tiered-json",
+            str(out_json),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert pr.returncode != 0
+
+
 def test_bug12_repo_baseline_matches_locked_onnx_1_21_0_and_preserves_provenance():
     import json
 

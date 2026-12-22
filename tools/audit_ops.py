@@ -1133,24 +1133,67 @@ def evaluate_runtime_evidence(
                 run_reasons.append("selected_op_missing_cases")
 
     raw_selected_plan = report.get("selected_plan")
+    plan_entries_by_id: dict[str, dict] = {}
+    plan_ids_valid = False
     if raw_selected_plan is not None:
         if not isinstance(raw_selected_plan, list):
             run_reasons.append("invalid_selected_plan")
         else:
+            plan_ids_valid = True
             if valid_planned_count and len(raw_selected_plan) != planned_count:
                 run_reasons.append("selected_plan_count_mismatch")
             plan_ops: set[str] = set()
             for entry in raw_selected_plan:
                 if not isinstance(entry, dict):
                     run_reasons.append("invalid_selected_plan_entry")
+                    plan_ids_valid = False
                     continue
                 op_name = entry.get("op_name")
                 if not isinstance(op_name, str) or not op_name.strip():
                     run_reasons.append("invalid_selected_plan_entry")
+                    plan_ids_valid = False
                     continue
                 plan_ops.add(normalize_name(op_name))
+                case_id = entry.get("case_id")
+                if not isinstance(case_id, str) or not case_id.strip():
+                    run_reasons.append("invalid_selected_plan_entry")
+                    plan_ids_valid = False
+                elif case_id in plan_entries_by_id:
+                    run_reasons.append("duplicate_plan_case_id")
+                    plan_ids_valid = False
+                else:
+                    plan_entries_by_id[case_id] = entry
             if selected_norm and plan_ops != selected_norm:
                 run_reasons.append("selected_plan_op_mismatch")
+
+    if raw_selected_plan is not None and plan_ids_valid:
+        case_by_id: dict[str, dict] = {}
+        for case in raw_cases:
+            if not isinstance(case, dict):
+                continue
+            case_id = case.get("case_id")
+            if not isinstance(case_id, str) or not case_id.strip():
+                run_reasons.append("missing_case_id")
+                continue
+            if case_id in case_by_id:
+                run_reasons.append("duplicate_case_id")
+                continue
+            case_by_id[case_id] = case
+        plan_ids = set(plan_entries_by_id)
+        case_ids = set(case_by_id)
+        if plan_ids - case_ids:
+            run_reasons.append("missing_planned_case_id")
+        if case_ids - plan_ids:
+            run_reasons.append("unplanned_case_id")
+        for case_id in sorted(plan_ids & case_ids):
+            plan_entry = plan_entries_by_id[case_id]
+            case = case_by_id[case_id]
+            case_op = case.get("op_name")
+            if not isinstance(case_op, str) or normalize_name(case_op) != normalize_name(plan_entry["op_name"]):
+                run_reasons.append("selected_plan_case_spec_mismatch:op_name")
+            for field in ("op_class", "shapes", "dtypes", "out_dtype", "attrs"):
+                if case.get(field) != plan_entry.get(field):
+                    run_reasons.append(f"selected_plan_case_spec_mismatch:{field}")
 
     if expected_ops is not None and len(expected_ops) > 0:
         expected_norm = {normalize_name(op) for op in expected_ops}
