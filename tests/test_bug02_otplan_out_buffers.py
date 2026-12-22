@@ -1107,6 +1107,8 @@ def test_kv_state_capacity_rejects_before_write_and_preserves_history(tmp_path):
     p = _export_kv_capacity_plan(tmp_path / "kv_capacity.otplan", max_k=6, max_v=6, expose=True)
     for dev in _devices():
         with OTPlanSession(p, device=dev) as sess:
+            if dev == "cuda" and os.environ.get("BUG02_REQUIRE_REAL_CUDA") == "1":
+                assert cuda_is_available() and not nn.cuda_is_simulated()
             x4 = np.full((1, 1, 4, 4), 1.0, dtype=np.float32)
             sess.run(x4, x4, x4)
             assert sess.state_seq_len == 4
@@ -1142,6 +1144,38 @@ def test_kv_state_capacity_rejects_before_write_and_preserves_history(tmp_path):
             with pytest.raises(RuntimeError, match="shape propagation failed"):
                 sess.run(x1, x1, x1)
             assert sess.state_seq_len == 6
+
+    # Native static otplan_execute uses the same read-only KV capacity precheck before
+    # waking, binding inputs, or writing any external output buffer.
+    p_static = _export_kv_capacity_plan(tmp_path / "kv_static_capacity.otplan", max_k=6, max_v=6, expose=True)
+    for dev in _devices():
+        with OTPlanSession(p_static, device=dev) as sess:
+            if dev == "cuda" and os.environ.get("BUG02_REQUIRE_REAL_CUDA") == "1":
+                assert cuda_is_available() and not nn.cuda_is_simulated()
+            as_ptrs = lambda arrays: (ctypes.c_void_p * len(arrays))(*(a.ctypes.data for a in arrays))
+
+            def _static_outputs():
+                return [np.full((1, 1, 16, 4), -111.0, dtype=np.float32) for _ in range(4)]
+
+            in1 = [np.full((1, 1, 4, 4), 1.0, dtype=np.float32) for _ in range(3)]
+            out1 = _static_outputs()
+            assert sess._lib.otplan_execute(sess._handle, as_ptrs(in1), as_ptrs(out1)) == 1
+            assert sess.state_seq_len == 4
+            assert (out1[1][0, 0, :4, 0] == 1.0).all()
+            assert (out1[3][0, 0, :4, 0] == 1.0).all()
+
+            in2 = [np.full((1, 1, 4, 4), 2.0, dtype=np.float32) for _ in range(3)]
+            out2 = _static_outputs()
+            assert sess._lib.otplan_execute(sess._handle, as_ptrs(in2), as_ptrs(out2)) == 0
+            assert sess.state_seq_len == 4
+            assert all((buf == -111.0).all() for buf in out2)
+
+            x1 = np.full((1, 1, 1, 4), 3.0, dtype=np.float32)
+            past, present, _y, present_v = sess.run(x1, x1, x1)
+            assert sess.state_seq_len == 5
+            np.testing.assert_array_equal(past.data[0, 0, :, 0], [1.0, 1.0, 1.0, 1.0])
+            np.testing.assert_array_equal(present.data[0, 0, :, 0], [1.0, 1.0, 1.0, 1.0, 3.0])
+            np.testing.assert_array_equal(present_v.data[0, 0, :, 0], [1.0, 1.0, 1.0, 1.0, 3.0])
 
 
 def test_cuda_decode_graph_replay_scratch_expansion_and_reset_rebuild(tmp_path):

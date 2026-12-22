@@ -288,10 +288,44 @@ int otplan_output_meta(const void* h, int idx, int* dt, int* nd, int* shp, size_
     return (!c || idx < 0 || (uint32_t)idx >= c->num_outputs) ? 0 : otplan_fill_meta(&c->outputs[idx], dt, nd, shp, nb);
 }
 
+static int otplan_probe_static_state_capacity(
+    const OTPlanContext* ctx,
+    const void* const* input_buffers
+) {
+    uint32_t num_states = ctx->num_state_bindings;
+    if (num_states == 0) return 1;
+    OTPlanProbeStateDesc stack_descs[32];
+    OTPlanProbeStateDesc* descs = stack_descs;
+    if (num_states > 32) {
+        descs = (OTPlanProbeStateDesc*)malloc((size_t)num_states * sizeof(OTPlanProbeStateDesc));
+        if (!descs) return 0;
+    }
+    for (uint32_t i = 0; i < num_states; ++i) {
+        descs[i].past_slot = ctx->states[i].past_slot;
+        descs[i].present_slot = ctx->states[i].present_slot;
+        descs[i].kind = ctx->states[i].kind;
+        descs[i].max_seq_len = ctx->states[i].max_seq_len;
+        descs[i].cap_bytes = ctx->states[i].cap_bytes;
+    }
+    int ok = otplan_probe_dynamic_shapes_readonly(
+        ctx->num_slots, ctx->num_steps, ctx->num_inputs, ctx->num_outputs,
+        ctx->slots, ctx->shapes_pool,
+        ctx->init_ndims, ctx->init_sizes, ctx->init_shapes,
+        ctx->slot_kinds, ctx->slot_caps,
+        ctx->steps, ctx->input_slots, ctx->output_slots,
+        num_states, descs, ctx->is_hibernated, ctx->cur_state_seq,
+        input_buffers, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL
+    );
+    if (descs != stack_descs) free(descs);
+    return ok;
+}
+
 int otplan_execute(void* handle, const void* const* input_buffers, void* const* output_buffers) {
     OTPlanContext* ctx = (OTPlanContext*)handle;
     if (!ctx) return 0;
     if (!otplan_validate_static_io_buffers(ctx->num_inputs, ctx->inputs, input_buffers, ctx->num_outputs, ctx->outputs, output_buffers)) return 0;
+    if (!otplan_probe_static_state_capacity(ctx, input_buffers)) return 0;
     if (ctx->is_hibernated && !otplan_wake(ctx, 1)) return 0;
 
     for (uint32_t i = 0; i < ctx->num_inputs; ++i) {

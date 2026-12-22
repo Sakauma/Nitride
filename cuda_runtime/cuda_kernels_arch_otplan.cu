@@ -2397,6 +2397,28 @@ int otplan_execute(void* handle, const void* const* input_buffers, void* const* 
             ctx->num_outputs, ctx->outputs.data(), output_buffers)) {
         return 0;
     }
+    if (!ctx->states.empty()) {
+        std::vector<OTPlanProbeStateDesc> st_descs(ctx->states.size());
+        for (size_t i = 0; i < ctx->states.size(); ++i) {
+            st_descs[i].past_slot = ctx->states[i].past_slot;
+            st_descs[i].present_slot = ctx->states[i].present_slot;
+            st_descs[i].kind = ctx->states[i].kind;
+            st_descs[i].max_seq_len = ctx->states[i].max_seq_len;
+            st_descs[i].cap_bytes = ctx->states[i].cap_bytes;
+        }
+        int probe_ok = otplan_probe_dynamic_shapes_readonly(
+            ctx->num_slots, ctx->num_steps, ctx->num_inputs, ctx->num_outputs,
+            ctx->slots.data(), ctx->shapes_pool.data(),
+            ctx->init_ndims.data(), ctx->init_sizes.data(), ctx->init_shapes.data(),
+            ctx->slot_kinds.data(), ctx->slot_caps.data(),
+            ctx->steps.data(), ctx->input_slots.data(), ctx->output_slots.data(),
+            (uint32_t)st_descs.size(), st_descs.data(),
+            ctx->is_hibernated, ctx->cur_state_seq,
+            input_buffers, nullptr, nullptr,
+            nullptr, nullptr, nullptr, nullptr, nullptr
+        );
+        if (!probe_ok) return 0;
+    }
     if (ctx->is_hibernated && !otplan_wake(ctx, 1)) return 0;
 
     for (uint32_t i = 0; i < ctx->num_inputs; ++i) {
