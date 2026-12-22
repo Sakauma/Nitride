@@ -288,36 +288,19 @@ int otplan_output_meta(const void* h, int idx, int* dt, int* nd, int* shp, size_
     return (!c || idx < 0 || (uint32_t)idx >= c->num_outputs) ? 0 : otplan_fill_meta(&c->outputs[idx], dt, nd, shp, nb);
 }
 
-static int otplan_probe_static_state_capacity(
-    const OTPlanContext* ctx,
-    const void* const* input_buffers
-) {
-    uint32_t num_states = ctx->num_state_bindings;
-    if (num_states == 0) return 1;
-    OTPlanProbeStateDesc stack_descs[32];
-    OTPlanProbeStateDesc* descs = stack_descs;
-    if (num_states > 32) {
-        descs = (OTPlanProbeStateDesc*)malloc((size_t)num_states * sizeof(OTPlanProbeStateDesc));
-        if (!descs) return 0;
-    }
-    for (uint32_t i = 0; i < num_states; ++i) {
-        descs[i].past_slot = ctx->states[i].past_slot;
-        descs[i].present_slot = ctx->states[i].present_slot;
-        descs[i].kind = ctx->states[i].kind;
-        descs[i].max_seq_len = ctx->states[i].max_seq_len;
-        descs[i].cap_bytes = ctx->states[i].cap_bytes;
-    }
-    int ok = otplan_probe_dynamic_shapes_readonly(
-        ctx->num_slots, ctx->num_steps, ctx->num_inputs, ctx->num_outputs,
-        ctx->slots, ctx->shapes_pool,
-        ctx->init_ndims, ctx->init_sizes, ctx->init_shapes,
-        ctx->slot_kinds, ctx->slot_caps,
-        ctx->steps, ctx->input_slots, ctx->output_slots,
-        num_states, descs, ctx->is_hibernated, ctx->cur_state_seq,
-        input_buffers, NULL, NULL,
-        NULL, NULL, NULL, NULL, NULL
-    );
-    if (descs != stack_descs) free(descs);
+static int otplan_probe_static_state_capacity(const OTPlanContext* c, const void* const* in) {
+    uint32_t n = c->num_state_bindings;
+    if (n == 0) return 1;
+    OTPlanProbeStateDesc stack[32], *d = stack;
+    if (n > 32 && !(d = (OTPlanProbeStateDesc*)malloc((size_t)n * sizeof(*d)))) return 0;
+    for (uint32_t i = 0; i < n; ++i) d[i] = (OTPlanProbeStateDesc){
+        c->states[i].past_slot, c->states[i].present_slot, c->states[i].kind,
+        c->states[i].max_seq_len, c->states[i].cap_bytes};
+    int ok = otplan_probe_dynamic_shapes_readonly(c->num_slots, c->num_steps, c->num_inputs, c->num_outputs,
+        c->slots, c->shapes_pool, c->init_ndims, c->init_sizes, c->init_shapes, c->slot_kinds, c->slot_caps,
+        c->steps, c->input_slots, c->output_slots, n, d, c->is_hibernated, c->cur_state_seq,
+        in, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    if (d != stack) free(d);
     return ok;
 }
 
